@@ -1,5 +1,11 @@
 # [2.3.0](https://github.com/AIEraDev/clypra-studio/compare/v2.2.0...v2.3.0) (2026-06-30)
 
+## 2.0.0
+
+### Major Changes
+
+- Caption updated
+
 ## 1.10.2
 
 ### Patch Changes
