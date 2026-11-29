@@ -91,14 +91,44 @@ function checkUris(value: unknown, path: string, diagnostics: GeneratorDiagnosti
   }
 }
 
+function editDistance(left: string, right: string): number {
+  const previous = Array.from({ length: right.length + 1 }, (_, index) => index);
+  for (let row = 1; row <= left.length; row += 1) {
+    const current = [row];
+    for (let column = 1; column <= right.length; column += 1) {
+      current[column] = Math.min(
+        current[column - 1] + 1,
+        previous[column] + 1,
+        previous[column - 1] + (left[row - 1] === right[column - 1] ? 0 : 1),
+      );
+    }
+    for (let column = 0; column <= right.length; column += 1) previous[column] = current[column];
+  }
+  return previous[right.length];
+}
+
+function nearestFont(font: string, catalog: string[]): string | undefined {
+  if (!catalog.length) return undefined;
+  const normalized = font.trim().toLowerCase();
+  return catalog
+    .map((candidate) => ({ candidate, distance: editDistance(normalized, candidate.toLowerCase()) }))
+    .sort((left, right) => left.distance - right.distance || left.candidate.localeCompare(right.candidate))[0]?.candidate;
+}
+
 function checkFonts(value: unknown, path: string, options: GeneratorValidationOptions, diagnostics: GeneratorDiagnostic[]): void {
   if (!options.fontCatalog || !isObject(value)) return;
-  const fonts = new Set(Array.from(options.fontCatalog, (font) => font.toLowerCase()));
+  const catalog = Array.from(options.fontCatalog, (font) => String(font)).filter(Boolean);
+  const fonts = new Set(catalog.map((font) => font.toLowerCase()));
   for (const [key, child] of Object.entries(value)) {
     const childPath = path ? `${path}.${key}` : key;
     if (key === "fontFamily" && typeof child === "string" && !fonts.has(child.toLowerCase())) {
       const diagnostic = options.strictFontCatalog ? error : warning;
-      diagnostics.push(diagnostic("FONT_CATALOG", `Font is not present in the supplied catalog: ${child}`, childPath));
+      const nearest = nearestFont(child, catalog);
+      diagnostics.push(diagnostic(
+        "FONT_NOT_IN_CATALOG",
+        `Font is not present in the supplied catalog: ${child}${nearest ? `; nearest match: ${nearest}` : ""}`,
+        childPath,
+      ));
     }
     checkFonts(child, childPath, options, diagnostics);
   }

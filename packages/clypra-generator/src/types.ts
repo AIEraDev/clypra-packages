@@ -68,3 +68,8 @@ export interface BundleWriteResult {
   files: string[];
   reportPath: string;
 }
+
+export interface BundleWriteOptions {
+  fontCatalogStatus?: string;
+  diagnostics?: GeneratorDiagnostic[];
+}
