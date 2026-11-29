@@ -36,6 +36,7 @@ function backgroundForText(textNode: any, nodes: any[]): string {
 
 function assertTemplateQuality(artifact: any, id: string): void {
   const textNodes = artifact.document.nodes.filter((node: any) => node.type === "text");
+  const height = artifact.document.canvas.height;
   expect(textNodes.length, `${id} needs text`).toBeGreaterThan(0);
   for (const node of textNodes) {
     expect(node.style.fontSize, `${id}/${node.id} text is too small`).toBeGreaterThanOrEqual(32);
@@ -44,7 +45,11 @@ function assertTemplateQuality(artifact: any, id: string): void {
     expect(background, `${id}/${node.id} needs a hex background colour`).toMatch(/^#[\da-f]{6}$/i);
     expect(contrastRatio(node.style.textColor, background), `${id}/${node.id} contrast against ${background}`).toBeGreaterThanOrEqual(4.5);
   }
-  const height = artifact.document.canvas.height;
+  for (const node of textNodes.filter((candidate: any) => candidate.role === "secondary")) {
+    const background = backgroundForText(node, artifact.document.nodes);
+    expect(node.style.fontSize, `${id}/${node.id} secondary text should be at least 3% of frame height`).toBeGreaterThanOrEqual(height * 0.03);
+    expect(contrastRatio(node.style.textColor, background), `${id}/${node.id} secondary contrast against ${background}`).toBeGreaterThanOrEqual(4.5);
+  }
   if (artifact.metadata.category === "lower-third") {
     expect(textNodes.find((node: any) => node.role === "primary")?.style.fontSize, `${id} primary text should be about 4% of frame height`).toBeGreaterThanOrEqual(height * 0.04);
   }
