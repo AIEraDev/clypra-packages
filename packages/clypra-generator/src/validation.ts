@@ -1,0 +1,302 @@
+import {
+  formatValidationErrors,
+  getAnimatableParamDef,
+  validateEffectDefinition,
+  validateTextTemplateArtifact,
+  type SceneDocument,
+  type TextTemplateArtifact,
+  type TemplateNode,
+} from "@clypra-studio/engine";
+import type {
+  EffectGenerationInput,
+  GeneratedEffect,
+  GeneratedTemplate,
+  GeneratorDiagnostic,
+  GeneratorValidationOptions,
+  TemplateDraftArtifact,
+  ValidationResult,
+} from "./types.js";
+
+export const EFFECT_CATEGORIES = [
+  "essentials", "neon", "3d", "glitch", "gradient", "outline", "cinematic",
+  "retro", "minimal", "grunge", "metallic", "handwritten", "caption",
+] as const;
+
+export const TEMPLATE_CATEGORIES = [
+  "lower-third", "title-card", "caption", "callout", "social", "countdown",
+  "kinetic-type", "cta", "credits", "quotes", "sports", "gaming", "news", "minimal",
+] as const;
+
+const SAFE_TEMPLATE_ID = /^[a-z0-9][a-z0-9._-]{1,127}$/;
+const SAFE_EFFECT_ID = /^[a-z0-9-]+$/;
+const SAFE_ANIMATION_PRESETS = new Set([
+  "none", "fade", "slide-up", "slide-down", "slide-left", "slide-right",
+  "scale-in", "scale-out", "blur-in", "blur-out", "typewriter",
+]);
+const UNSAFE_PATH_PARTS = new Set(["__proto__", "constructor", "prototype"]);
+
+function error(code: string, message: string, path?: string): GeneratorDiagnostic {
+  return { severity: "error", code, message, path };
+}
+
+function warning(code: string, message: string, path?: string): GeneratorDiagnostic {
+  return { severity: "warning", code, message, path };
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === "object");
+}
+
+function isColor(value: string): boolean {
+  const trimmed = value.trim();
+  return Boolean(trimmed) && /^(#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})|(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|color)\(|(?:transparent|currentcolor|none|[a-z]+)$|var\(--[^)]+\))/i.test(trimmed);
+}
+
+function checkColorStrings(value: unknown, path: string, diagnostics: GeneratorDiagnostic[]): void {
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => checkColorStrings(item, `${path}[${index}]`, diagnostics));
+    return;
+  }
+  if (!isObject(value)) return;
+  for (const [key, child] of Object.entries(value)) {
+    const childPath = path ? `${path}.${key}` : key;
+    const lowerKey = key.toLowerCase();
+    const isColorKey = lowerKey.includes("color") || ["fill", "stroke", "shadow", "glow", "background", "highlight"].some((token) => lowerKey === token || lowerKey.endsWith(token));
+    if (typeof child === "string" && isColorKey) {
+      if (!isColor(child)) diagnostics.push(error("COLOR_FORMAT", `Unsupported color format: ${child}`, childPath));
+    } else {
+      checkColorStrings(child, childPath, diagnostics);
+    }
+  }
+}
+
+function checkUris(value: unknown, path: string, diagnostics: GeneratorDiagnostic[]): void {
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => checkUris(item, `${path}[${index}]`, diagnostics));
+    return;
+  }
+  if (!isObject(value)) return;
+  for (const [key, child] of Object.entries(value)) {
+    const childPath = path ? `${path}.${key}` : key;
+    if ((key === "src" || key === "uri") && typeof child === "string" && !/^(?:https?:|data:)/i.test(child)) {
+      diagnostics.push(error("URI_SCHEME", "src and uri values must use http, https, or data URLs", childPath));
+    } else {
+      checkUris(child, childPath, diagnostics);
+    }
+  }
+}
+
+function checkFonts(value: unknown, path: string, options: GeneratorValidationOptions, diagnostics: GeneratorDiagnostic[]): void {
+  if (!options.fontCatalog || !isObject(value)) return;
+  const fonts = new Set(Array.from(options.fontCatalog, (font) => font.toLowerCase()));
+  for (const [key, child] of Object.entries(value)) {
+    const childPath = path ? `${path}.${key}` : key;
+    if (key === "fontFamily" && typeof child === "string" && !fonts.has(child.toLowerCase())) {
+      const diagnostic = options.strictFontCatalog ? error : warning;
+      diagnostics.push(diagnostic("FONT_CATALOG", `Font is not present in the supplied catalog: ${child}`, childPath));
+    }
+    checkFonts(child, childPath, options, diagnostics);
+  }
+}
+
+function getPath(value: unknown, path: string): unknown {
+  let current: unknown = value;
+  for (const part of path.split(".")) {
+    if (!isObject(current) && !Array.isArray(current)) return undefined;
+    if (!(part in current)) return undefined;
+    current = (current as Record<string, unknown>)[part];
+  }
+  return current;
+}
+
+function hasPath(value: unknown, path: string): boolean {
+  if (!path || path.split(".").some((part) => UNSAFE_PATH_PARTS.has(part))) return false;
+  let current: unknown = value;
+  for (const part of path.split(".")) {
+    if (!isObject(current) || !Object.prototype.hasOwnProperty.call(current, part)) return false;
+    current = current[part];
+  }
+  return true;
+}
+
+function checkControlValue(control: any, targetValue: unknown, diagnostics: GeneratorDiagnostic[]): void {
+  const path = `controls.${control.id}`;
+  const value = control.defaultValue;
+  const typeMatches =
+    (control.type === "text" || control.type === "font" || control.type === "media" || control.type === "enum" && typeof value === "string") && typeof value === "string" ||
+    (control.type === "color" && typeof value === "string") ||
+    (control.type === "number" && typeof value === "number" && Number.isFinite(value)) ||
+    (control.type === "boolean" && typeof value === "boolean") ||
+    (value === null && control.type === "media");
+  if (!typeMatches) diagnostics.push(error("CONTROL_DEFAULT_TYPE", `Default value does not match control type ${control.type}`, path));
+  if (typeof value === "string" && control.constraints?.maxLength !== undefined && value.length > control.constraints.maxLength) {
+    diagnostics.push(error("CONTROL_DEFAULT_LENGTH", "Default value exceeds maxLength", path));
+  }
+  if (typeof value === "number" && control.constraints) {
+    if (control.constraints.min !== undefined && value < control.constraints.min) diagnostics.push(error("CONTROL_DEFAULT_RANGE", "Default value is below min", path));
+    if (control.constraints.max !== undefined && value > control.constraints.max) diagnostics.push(error("CONTROL_DEFAULT_RANGE", "Default value is above max", path));
+  }
+  if (control.type === "enum" && Array.isArray(control.constraints?.options) && !control.constraints.options.some((option: any) => option.value === value)) {
+    diagnostics.push(error("CONTROL_DEFAULT_OPTION", "Default value is not in the enum options", path));
+  }
+  if (targetValue === undefined) diagnostics.push(error("CONTROL_PATH_VALUE", "Control target has no current value", `${path}.target`));
+}
+
+function validateEffectScene(scene: SceneDocument, diagnostics: GeneratorDiagnostic[]): void {
+  const glowIds = scene.effectLayers
+    .filter((layer) => layer.type === "glow")
+    .map((layer) => layer.id);
+  const expectedIds = [
+    "panel",
+    ...glowIds,
+    "shadow",
+    "extrusion",
+    "duplicate-stack",
+    "stroke",
+    "fill",
+    "mask",
+    "compositor",
+  ];
+  if (glowIds.length === 0 || glowIds.some((id, index) => id !== `glow-${index + 1}`)) {
+    diagnostics.push(error("LAYER_ID", "Effect layers must use contiguous glow-1, glow-2, ... IDs and include glow-1", "scene.effectLayers"));
+  }
+  const actualIds = scene.effectLayers.map((layer) => layer.id);
+  if (actualIds.some((id, index) => id !== expectedIds[index]) || actualIds.length !== expectedIds.length) {
+    diagnostics.push(error("LAYER_ORDER", `Effect layers must follow ${expectedIds.join(" -> ")}`, "scene.effectLayers"));
+  }
+
+  scene.effectLayers.forEach((layer, index) => {
+    if (layer.params.enabled !== layer.enabled) {
+      diagnostics.push(error("LAYER_ENABLED_SYNC", "layer.enabled must match params.enabled", `scene.effectLayers[${index}]`));
+    }
+  });
+
+  const layerById = new Map(scene.effectLayers.map((layer) => [layer.id, layer]));
+  scene.timeline.tracks.forEach((track, trackIndex) => {
+    const layer = layerById.get(track.layerId);
+    if (!layer) {
+      diagnostics.push(error("KEYFRAME_LAYER", `Keyframe track targets missing layer ${track.layerId}`, `scene.timeline.tracks[${trackIndex}].layerId`));
+      return;
+    }
+    const definition = getAnimatableParamDef(layer, track.paramPath);
+    if (!definition) {
+      diagnostics.push(error("KEYFRAME_PARAM", `Parameter ${track.paramPath} is not animatable for layer ${layer.id}`, `scene.timeline.tracks[${trackIndex}].paramPath`));
+      return;
+    }
+    track.keyframes.forEach((keyframe, keyframeIndex) => {
+      if (!Number.isFinite(keyframe.value)) {
+        diagnostics.push(error("KEYFRAME_VALUE", "Keyframe value must be finite", `scene.timeline.tracks[${trackIndex}].keyframes[${keyframeIndex}]`));
+        return;
+      }
+      if ((definition.min !== undefined && keyframe.value < definition.min) || (definition.max !== undefined && keyframe.value > definition.max)) {
+        diagnostics.push(error("KEYFRAME_RANGE", `Keyframe value must be within ${definition.min ?? "-∞"}..${definition.max ?? "∞"} for ${track.paramPath}`, `scene.timeline.tracks[${trackIndex}].keyframes[${keyframeIndex}].value`));
+      }
+    });
+  });
+}
+
+function validateTemplateAnimation(node: TemplateNode, path: string, diagnostics: GeneratorDiagnostic[]): void {
+  const animation = node.animation as any;
+  if (!animation) return;
+  for (const slot of ["in", "out"]) {
+    if (typeof animation[slot] === "string" && !SAFE_ANIMATION_PRESETS.has(animation[slot])) {
+      diagnostics.push(error("ANIMATION_PRESET", `Preset ${animation[slot]} is not accepted by the engine zod enum`, `${path}.animation.${slot}`));
+    }
+  }
+}
+
+function validateStyleRanges(node: TemplateNode, path: string, diagnostics: GeneratorDiagnostic[]): void {
+  if (node.type !== "text" || !Array.isArray(node.spans)) return;
+  for (const [index, span] of node.spans.entries()) {
+    if (!Number.isInteger(span.start) || !Number.isInteger(span.end) || span.start < 0 || span.end < span.start || span.end > node.text.length) {
+      diagnostics.push(error("STYLE_RANGE", "Style ranges must be UTF-16 code-unit offsets within the text", `${path}.spans[${index}]`));
+    }
+  }
+}
+
+export function validateGeneratedTemplate(
+  artifact: TemplateDraftArtifact,
+  options: GeneratorValidationOptions = {},
+): ValidationResult<TemplateDraftArtifact> {
+  const diagnostics: GeneratorDiagnostic[] = [];
+  const engineDiagnostics = validateTextTemplateArtifact(artifact as unknown as TextTemplateArtifact);
+  diagnostics.push(...engineDiagnostics.map((item) => ({ ...item, path: item.nodeId ? `document.nodes.${item.nodeId}` : undefined })));
+
+  const metadata = artifact.metadata;
+  if (!SAFE_TEMPLATE_ID.test(metadata.id)) diagnostics.push(error("TEMPLATE_ID_FORMAT", "Template id must match ^[a-z0-9][a-z0-9._-]{1,127}$", "metadata.id"));
+  if (!(TEMPLATE_CATEGORIES as readonly string[]).includes(metadata.category)) diagnostics.push(error("TEMPLATE_CATEGORY", `Unknown template category: ${metadata.category}`, "metadata.category"));
+  if (metadata.category === "caption" && !options.allowAdminCategory) diagnostics.push(error("ADMIN_CATEGORY", "caption templates require admin authorization", "metadata.category"));
+  if (artifact.timing.duration > 3600) diagnostics.push(error("API_DURATION", "Duration must be at most 3600 seconds", "timing.duration"));
+  if (artifact.timing.fps > 240) diagnostics.push(error("API_FPS", "FPS must be at most 240", "timing.fps"));
+
+  const nodeMap = new Map(artifact.document.nodes.map((node) => [node.id, node]));
+  artifact.document.nodes.forEach((node, index) => {
+    const path = `document.nodes[${index}]`;
+    validateTemplateAnimation(node, path, diagnostics);
+    validateStyleRanges(node, path, diagnostics);
+    if (node.type === "text" && node.text.length > 10_000) diagnostics.push(error("TEXT_LENGTH", "Text nodes must be at most 10,000 UTF-16 code units", `${path}.text`));
+  });
+  artifact.controls.forEach((control) => {
+    const path = `controls.${control.id}.target.propertyPath`;
+    const node = nodeMap.get(control.target.nodeId);
+    if (node) {
+      if (!hasPath(node, control.target.propertyPath)) diagnostics.push(error("CONTROL_PROPERTY_PATH", "Control propertyPath does not exist on its target node", path));
+      checkControlValue(control, getPath(node, control.target.propertyPath), diagnostics);
+    }
+    for (const [index, target] of (control.additionalTargets || []).entries()) {
+      const additionalNode = nodeMap.get(target.nodeId);
+      const additionalPath = `controls.${control.id}.additionalTargets[${index}].propertyPath`;
+      if (additionalNode && !hasPath(additionalNode, target.propertyPath)) diagnostics.push(error("CONTROL_PROPERTY_PATH", "Additional control propertyPath does not exist on its target node", additionalPath));
+    }
+  });
+
+  checkColorStrings(artifact, "", diagnostics);
+  checkUris(artifact, "", diagnostics);
+  checkFonts(artifact, "", options, diagnostics);
+  return { ok: !diagnostics.some((item) => item.severity === "error"), value: artifact, diagnostics };
+}
+
+function effectDefinitionForZod(input: EffectGenerationInput, generated: GeneratedEffect): Record<string, unknown> {
+  const config = input.config;
+  return {
+    id: input.id,
+    name: input.name,
+    category: input.category,
+    description: input.description ?? "",
+    tags: input.tags ?? [],
+    schemaVersion: 2,
+    font: { family: config.fontFamily, weight: config.fontWeight, style: config.fontStyle, letterSpacing: config.letterSpacing, lineHeight: config.lineHeight },
+    fills: [{ type: config.fillType, color: config.fillColor, gradient: { angle: config.fillGradientAngle, stops: config.fillGradientStops }, perCharFillEnabled: config.perCharFillEnabled, charFillColors: config.charFillColors }],
+    strokes: [{ enabled: config.strokeEnabled, color: config.strokeColor, width: config.strokeWidth, position: config.strokePosition, opacity: config.strokeOpacity, lineJoin: config.strokeLineJoin, blur: config.strokeBlur, type: config.strokeType === "single" ? "solid" : "gradient", colorSecondary: config.strokeColorSecondary, widthSecondary: config.strokeWidthSecondary }],
+    shadows: [{ enabled: config.shadowEnabled, type: config.shadowType, color: config.shadowColor, blur: config.shadowBlur, offset: { x: config.shadowOffsetX, y: config.shadowOffsetY }, opacity: config.shadowOpacity }],
+    bevel: config.bevelEnabled ? { enabled: true, depth: config.bevelDepth, highlight: config.bevelHighlight, shadow: config.bevelShadow, direction: config.bevelDirection, coreColor: config.bevelCoreColor, edgeColor: config.bevelEdgeColor, edgeWidth: config.bevelEdgeWidth, blur: config.bevelBlur, blurColor: config.bevelBlurColor, perspectiveEnabled: config.bevelPerspectiveEnabled, vanishingPointX: config.bevelVanishingPointX, vanishingPointY: config.bevelVanishingPointY, focalLength: config.bevelFocalLength } : undefined,
+    glows: config.glowLayers,
+    panel: { enabled: config.panelEnabled, color: config.panelColor, opacity: config.panelOpacity, radius: config.panelRadius, padding: { x: config.panelPaddingX, y: config.panelPaddingY }, stroke: { enabled: config.panelStrokeEnabled, color: config.panelStrokeColor, width: config.panelStrokeWidth } },
+    stack: config.stackEnabled ? { enabled: true, count: config.stackCount ?? 1, offsetX: config.stackOffsetX ?? 0, offsetY: config.stackOffsetY ?? 0, opacityDecay: config.stackOpacityDecay ?? 0, color1: config.stackColor1, color2: config.stackColor2, color3: config.stackColor3, color4: config.stackColor4 } : undefined,
+    scene: generated.scene,
+  };
+}
+
+export function validateGeneratedEffect(
+  input: EffectGenerationInput,
+  generated: GeneratedEffect,
+  options: GeneratorValidationOptions = {},
+): ValidationResult<GeneratedEffect> {
+  const diagnostics: GeneratorDiagnostic[] = [];
+  if (!SAFE_EFFECT_ID.test(input.id)) diagnostics.push(error("EFFECT_ID_FORMAT", "Effect id must match ^[a-z0-9-]+$", "id"));
+  if (!(EFFECT_CATEGORIES as readonly string[]).includes(input.category)) diagnostics.push(error("EFFECT_CATEGORY", `Unknown effect category: ${input.category}`, "category"));
+  if (input.category === "caption" && !options.allowAdminCategory) diagnostics.push(error("ADMIN_CATEGORY", "caption effects require admin authorization", "category"));
+  if (!input.config.text.trim()) diagnostics.push(error("EMPTY_TEXT", "Effect text must not be empty", "config.text"));
+  if (!Number.isFinite(input.config.canvasWidth) || input.config.canvasWidth <= 0 || !Number.isFinite(input.config.canvasHeight) || input.config.canvasHeight <= 0) diagnostics.push(error("CANVAS_SIZE", "Effect canvas dimensions must be positive finite numbers", "config.canvas"));
+  if (!Number.isInteger(input.config.fontWeight) || input.config.fontWeight < 100 || input.config.fontWeight > 900) diagnostics.push(error("FONT_WEIGHT", "Font weight must be an integer from 100 to 900", "config.fontWeight"));
+  validateEffectScene(generated.scene, diagnostics);
+  const zodResult = validateEffectDefinition(effectDefinitionForZod(input, generated));
+  if (!zodResult.success) diagnostics.push(...formatValidationErrors(zodResult.error).map((message) => error("ENGINE_ZOD", message)));
+  checkColorStrings(input.config, "config", diagnostics);
+  checkFonts(input.config, "config", options, diagnostics);
+  return { ok: !diagnostics.some((item) => item.severity === "error"), value: generated, diagnostics };
+}
+
+export function formatDiagnostics(diagnostics: GeneratorDiagnostic[]): string {
+  return diagnostics.map((item) => `${item.severity.toUpperCase()} ${item.code}: ${item.message}${item.path ? ` (${item.path})` : ""}`).join("\n");
+}

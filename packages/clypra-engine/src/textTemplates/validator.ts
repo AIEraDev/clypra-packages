@@ -1,4 +1,9 @@
-import type { TemplateNode, TextTemplateArtifact } from "./contract.js";
+import type {
+  TemplateControl,
+  TemplateControlTarget,
+  TemplateNode,
+  TextTemplateArtifact,
+} from "./contract.js";
 
 export interface TextTemplateDiagnostic {
   severity: "error" | "warning";
@@ -9,6 +14,104 @@ export interface TextTemplateDiagnostic {
 
 const MAX_NODES = 500;
 const MAX_CONTROLS = 100;
+const MAX_ADDITIONAL_TARGETS = 16;
+
+const UNSAFE_PATH_PARTS = new Set(["__proto__", "constructor", "prototype"]);
+
+function readPath(target: unknown, path: string): { exists: boolean; value?: unknown } {
+  if (!path || path.split(".").some((part) => UNSAFE_PATH_PARTS.has(part))) return { exists: false };
+  let cursor: any = target;
+  for (const part of path.split(".")) {
+    if (!cursor || typeof cursor !== "object" || !Object.prototype.hasOwnProperty.call(cursor, part)) return { exists: false };
+    cursor = cursor[part];
+  }
+  return { exists: true, value: cursor };
+}
+
+function valueType(value: unknown): "string" | "number" | "boolean" | "null" | "other" {
+  if (value === null) return "null";
+  if (typeof value === "string") return "string";
+  if (typeof value === "number") return "number";
+  if (typeof value === "boolean") return "boolean";
+  return "other";
+}
+
+function controlTypeMatches(control: TemplateControl, value: unknown): boolean {
+  switch (control.type) {
+    case "text":
+    case "color":
+    case "enum":
+    case "font":
+    case "media":
+      return typeof value === "string";
+    case "number":
+      return typeof value === "number" && Number.isFinite(value);
+    case "boolean":
+      return typeof value === "boolean";
+    default:
+      return false;
+  }
+}
+
+function transformedDefaultValue(control: TemplateControl, target: TemplateControlTarget): unknown {
+  const transform = target.transform;
+  if (!transform) return control.defaultValue;
+  if (transform.kind === "linear" && typeof control.defaultValue === "number") {
+    return control.defaultValue * transform.scale + transform.offset;
+  }
+  if (transform.kind === "enumMap" && typeof control.defaultValue === "string" && Object.prototype.hasOwnProperty.call(transform.values, control.defaultValue)) {
+    return transform.values[control.defaultValue];
+  }
+  return undefined;
+}
+
+function validateTargetTransform(
+  control: TemplateControl,
+  target: TemplateControlTarget,
+  currentValue: unknown,
+  diagnostics: TextTemplateDiagnostic[],
+  path: string,
+): void {
+  const transform = target.transform;
+  if (!transform) {
+    if (!controlTypeMatches(control, currentValue)) {
+      diagnostics.push({ severity: "error", code: "CONTROL_TARGET_TYPE", message: `Control ${control.id} value type does not match ${target.propertyPath}`, nodeId: target.nodeId });
+    }
+    return;
+  }
+
+  if (transform.kind === "linear") {
+    if (control.type !== "number" || typeof currentValue !== "number" || !Number.isFinite(transform.scale) || !Number.isFinite(transform.offset)) {
+      diagnostics.push({ severity: "error", code: "CONTROL_TRANSFORM", message: `Control ${control.id} linear transforms require a numeric control, numeric target, scale, and offset`, nodeId: target.nodeId });
+      return;
+    }
+    return;
+  }
+
+  if (transform.kind === "enumMap") {
+    const values = transform.values;
+    if (control.type !== "enum" || !values || typeof values !== "object" || Array.isArray(values)) {
+      diagnostics.push({ severity: "error", code: "CONTROL_TRANSFORM", message: `Control ${control.id} enumMap transforms require an enum control and values object`, nodeId: target.nodeId });
+      return;
+    }
+    const targetType = valueType(currentValue);
+    for (const mappedValue of Object.values(values)) {
+      if (valueType(mappedValue) !== targetType) {
+        diagnostics.push({ severity: "error", code: "CONTROL_TRANSFORM", message: `Control ${control.id} enumMap values must match the target property type`, nodeId: target.nodeId });
+        break;
+      }
+    }
+    if (control.constraints?.options?.some((option) => !Object.prototype.hasOwnProperty.call(values, option.value))) {
+      diagnostics.push({ severity: "error", code: "CONTROL_TRANSFORM", message: `Control ${control.id} enumMap must cover every enum option`, nodeId: target.nodeId });
+    }
+    if (transformedDefaultValue(control, target) === undefined) {
+      diagnostics.push({ severity: "error", code: "CONTROL_TRANSFORM", message: `Control ${control.id} enumMap must map its default value`, nodeId: target.nodeId });
+    }
+    return;
+  }
+
+  diagnostics.push({ severity: "error", code: "CONTROL_TRANSFORM", message: `Control ${control.id} has an unknown transform kind`, nodeId: target.nodeId });
+}
 
 export function validateTextTemplateArtifact(artifact: TextTemplateArtifact): TextTemplateDiagnostic[] {
   const diagnostics: TextTemplateDiagnostic[] = [];
@@ -80,16 +183,53 @@ export function validateTextTemplateArtifact(artifact: TextTemplateArtifact): Te
   }
 
   const controlIds = new Set<string>();
+  const targetOwners = new Map<string, string>();
   for (const control of controls || []) {
     if (controlIds.has(control.id)) {
       diagnostics.push({ severity: "error", code: "DUPLICATE_CONTROL_ID", message: `Duplicate control ID: ${control.id}` });
     }
     controlIds.add(control.id);
-    if (!ids.has(control.target.nodeId)) {
-      diagnostics.push({ severity: "error", code: "CONTROL_TARGET", message: `Control ${control.id} targets missing node ${control.target.nodeId}` });
+
+    if ((control.target as any).transform !== undefined) {
+      diagnostics.push({ severity: "error", code: "CONTROL_TRANSFORM", message: `Control ${control.id} primary target cannot have a transform` });
     }
-    if (control.target.propertyPath.includes("__proto__") || control.target.propertyPath.includes("constructor") || control.target.propertyPath.includes("prototype")) {
-      diagnostics.push({ severity: "error", code: "UNSAFE_TARGET", message: `Control ${control.id} has an unsafe target path` });
+
+    if (control.additionalTargets !== undefined && !Array.isArray(control.additionalTargets)) {
+      diagnostics.push({ severity: "error", code: "CONTROL_TARGETS", message: `Control ${control.id} additionalTargets must be an array` });
+      continue;
+    }
+    const targets: Array<{ target: TemplateControlTarget; primary: boolean }> = [
+      { target: control.target, primary: true },
+      ...((control.additionalTargets || []).map((target) => ({ target, primary: false }))),
+    ];
+    if ((control.additionalTargets || []).length > MAX_ADDITIONAL_TARGETS) {
+      diagnostics.push({ severity: "error", code: "CONTROL_TARGET_LIMIT", message: `Control ${control.id} exceeds the ${MAX_ADDITIONAL_TARGETS}-additional-target limit` });
+    }
+
+    for (const { target, primary } of targets) {
+      const targetPath = `${control.id}.${primary ? "target" : "additionalTargets"}`;
+      if (!ids.has(target.nodeId)) {
+        diagnostics.push({ severity: "error", code: primary ? "CONTROL_TARGET" : "CONTROL_ADDITIONAL_TARGET", message: `Control ${control.id} targets missing node ${target.nodeId}` });
+        continue;
+      }
+      if (!target.propertyPath || target.propertyPath.split(".").some((part) => UNSAFE_PATH_PARTS.has(part))) {
+        diagnostics.push({ severity: "error", code: "UNSAFE_TARGET", message: `Control ${control.id} has an unsafe target path` });
+        continue;
+      }
+      const key = `${target.nodeId}\u0000${target.propertyPath}`;
+      const owner = targetOwners.get(key);
+      if (owner) {
+        diagnostics.push({ severity: "error", code: "CONTROL_TARGET_CONFLICT", message: `Controls ${owner} and ${control.id} write the same target ${target.nodeId}.${target.propertyPath}` });
+      } else {
+        targetOwners.set(key, control.id);
+      }
+      const node = (document.nodes || []).find((candidate) => candidate.id === target.nodeId);
+      const resolved = node ? readPath(node, target.propertyPath) : { exists: false };
+      if (!resolved.exists) {
+        diagnostics.push({ severity: "error", code: "CONTROL_PROPERTY_PATH", message: `Control ${control.id} targets a missing property ${target.propertyPath}`, nodeId: target.nodeId });
+        continue;
+      }
+      validateTargetTransform(control, target, resolved.value, diagnostics, targetPath);
     }
   }
 
