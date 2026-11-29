@@ -3,8 +3,14 @@ import { compileTextTemplate } from "./compiler.js";
 import { normalizeTextTemplateArtifact, resolveTemplateControlValues } from "./normalize.js";
 import { validateTextTemplateArtifact } from "./validator.js";
 import { TEXT_TEMPLATE_SCHEMA_VERSION } from "./contract.js";
+import { isTextTemplateRendererVersionNewer } from "./compatibility.js";
 
 describe("canonical text templates", () => {
+  it("compares renderer versions numerically", () => {
+    expect(isTextTemplateRendererVersionNewer("1.10.0", "1.6.0")).toBe(true);
+    expect(isTextTemplateRendererVersionNewer("1.6.0", "1.10.0")).toBe(false);
+  });
+
   it("normalizes the legacy layers payload into a canonical scene graph", () => {
     const artifact = normalizeTextTemplateArtifact({
       id: "lower-third",

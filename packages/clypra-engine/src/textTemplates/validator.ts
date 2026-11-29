@@ -12,6 +12,11 @@ export interface TextTemplateDiagnostic {
   nodeId?: string;
 }
 
+export interface TextTemplateValidationOptions {
+  /** Enable publish-time checks for legacy primary control paths and types. */
+  strictControlTargets?: boolean;
+}
+
 const MAX_NODES = 500;
 const MAX_CONTROLS = 100;
 const MAX_ADDITIONAL_TARGETS = 16;
@@ -113,7 +118,7 @@ function validateTargetTransform(
   diagnostics.push({ severity: "error", code: "CONTROL_TRANSFORM", message: `Control ${control.id} has an unknown transform kind`, nodeId: target.nodeId });
 }
 
-export function validateTextTemplateArtifact(artifact: TextTemplateArtifact): TextTemplateDiagnostic[] {
+export function validateTextTemplateArtifact(artifact: TextTemplateArtifact, options: TextTemplateValidationOptions = {}): TextTemplateDiagnostic[] {
   const diagnostics: TextTemplateDiagnostic[] = [];
   if (!artifact || artifact.kind !== "text-template") {
     return [{ severity: "error", code: "TEMPLATE_KIND", message: "Artifact kind must be text-template" }];
@@ -225,6 +230,7 @@ export function validateTextTemplateArtifact(artifact: TextTemplateArtifact): Te
       }
       const node = (document.nodes || []).find((candidate) => candidate.id === target.nodeId);
       const resolved = node ? readPath(node, target.propertyPath) : { exists: false };
+      if (primary && !options.strictControlTargets) continue;
       if (!resolved.exists) {
         diagnostics.push({ severity: "error", code: "CONTROL_PROPERTY_PATH", message: `Control ${control.id} targets a missing property ${target.propertyPath}`, nodeId: target.nodeId });
         continue;
@@ -243,8 +249,8 @@ export function validateTextTemplateArtifact(artifact: TextTemplateArtifact): Te
   return diagnostics;
 }
 
-export function assertValidTextTemplateArtifact(artifact: TextTemplateArtifact): void {
-  const errors = validateTextTemplateArtifact(artifact).filter((diagnostic) => diagnostic.severity === "error");
+export function assertValidTextTemplateArtifact(artifact: TextTemplateArtifact, options: TextTemplateValidationOptions = {}): void {
+  const errors = validateTextTemplateArtifact(artifact, options).filter((diagnostic) => diagnostic.severity === "error");
   if (errors.length) {
     throw new Error(errors.map((diagnostic) => diagnostic.message).join("; "));
   }

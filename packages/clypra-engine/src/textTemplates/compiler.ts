@@ -1,6 +1,7 @@
 import { cubicBezier, evaluateAnimatable } from "../templates/keyframes.js";
 import { assertValidTextTemplateArtifact } from "./validator.js";
 import { canonicalTemplateHash } from "./normalize.js";
+import { assertCompatibleTextTemplateRenderer } from "./compatibility.js";
 import type {
   CompiledTemplateRenderLayer,
   CompiledTextTemplate,
@@ -288,6 +289,7 @@ export function compileTextTemplate(
   context: TemplateRenderContext,
 ): CompiledTextTemplate {
   assertValidTextTemplateArtifact(artifact);
+  assertCompatibleTextTemplateRenderer(artifact);
   const resolvedControls = resolveControls(artifact.controls, context.controlValues);
   const document = clone(artifact.document);
 

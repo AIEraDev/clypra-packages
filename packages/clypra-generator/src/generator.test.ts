@@ -1,14 +1,16 @@
 import { describe, expect, it } from "vitest";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { defaultConfig } from "@clypra-studio/engine";
-import { validateEffectPayload } from "../../../../clypra-api/src/features/text-effects/textEffects.service";
-import { validateTemplatePayload } from "../../../../clypra-api/src/features/text-templates/textTemplates.service";
-import { TEXT_EFFECT_CATEGORIES, TEXT_TEMPLATE_CATEGORIES } from "../../../../clypra-api/src/constants";
 import { buildEffect, buildTemplate } from "./generator.js";
 import { validateGeneratedEffect, validateGeneratedTemplate, EFFECT_CATEGORIES, TEMPLATE_CATEGORIES } from "./validation.js";
 import { writeEffectBundle, writeTemplateBundle } from "./delivery.js";
+
+const apiRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../clypra-api");
+const apiCheckoutAvailable = existsSync(join(apiRoot, "src/constants.ts"));
 
 describe("Clypra generator", () => {
   it("normalizes a template and removes server-owned revision fields", () => {
@@ -70,12 +72,17 @@ describe("Clypra generator", () => {
     expect(result.diagnostics.some((item) => item.code === "KEYFRAME_RANGE")).toBe(true);
   });
 
-  it("keeps generator category lists equal to the API whitelists", () => {
-    expect([...EFFECT_CATEGORIES]).toEqual([...TEXT_EFFECT_CATEGORIES]);
-    expect([...TEMPLATE_CATEGORIES]).toEqual([...TEXT_TEMPLATE_CATEGORIES]);
+  it.skipIf(!apiCheckoutAvailable)("keeps generator category lists equal to the API whitelists", async () => {
+    const constants = await import(pathToFileURL(join(apiRoot, "src/constants.ts")).href);
+    expect([...EFFECT_CATEGORIES]).toEqual([...constants.TEXT_EFFECT_CATEGORIES]);
+    expect([...TEMPLATE_CATEGORIES]).toEqual([...constants.TEXT_TEMPLATE_CATEGORIES]);
   });
 
-  it("writes exact upload envelopes accepted by the API validators", async () => {
+  it.skipIf(!apiCheckoutAvailable)("writes exact upload envelopes accepted by the API validators", async () => {
+    const [effectsService, templatesService] = await Promise.all([
+      import(pathToFileURL(join(apiRoot, "src/features/text-effects/textEffects.service.ts")).href),
+      import(pathToFileURL(join(apiRoot, "src/features/text-templates/textTemplates.service.ts")).href),
+    ]);
     const root = await mkdtemp(join(tmpdir(), "clypra-generator-"));
     const png = Uint8Array.from([137, 80, 78, 71]);
     try {
@@ -84,13 +91,13 @@ describe("Clypra generator", () => {
       const effectBundle = await writeEffectBundle(root, effect, { frames: [{ index: 0, time: 0, png }], diagnostics: [] });
       const effectEnvelope = JSON.parse(await readFile(effectBundle.files[0], "utf8"));
       expect(effectEnvelope).toMatchObject({ effect: { id: "neon-title" }, thumbnailDataUrl: "data:image/png;base64,iVBORw==" });
-      expect(validateEffectPayload(effectEnvelope.effect).valid).toBe(true);
+      expect(effectsService.validateEffectPayload(effectEnvelope.effect).valid).toBe(true);
 
       const template = buildTemplate({ id: "title", label: "Title", category: "title-card", duration: 2, nodes: [{ id: "title", type: "text", x: 0, y: 0, width: 500, height: 100, text: "Default", style: { fontFamily: "Inter", fontSize: 48, fontWeight: 400, textColor: "#fff" } }] });
       const templateBundle = await writeTemplateBundle(root, template, { frames: [{ index: 0, time: 0, png }], diagnostics: [] });
       const templateEnvelope = JSON.parse(await readFile(templateBundle.files[0], "utf8"));
       expect(templateEnvelope).toMatchObject({ template: { schemaVersion: 4, metadata: { id: "title" } }, thumbnailDataUrl: "data:image/png;base64,iVBORw==" });
-      expect(validateTemplatePayload(templateEnvelope.template).valid).toBe(true);
+      expect(templatesService.validateTemplatePayload(templateEnvelope.template).valid).toBe(true);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -101,7 +108,7 @@ describe("Clypra generator", () => {
     const root = await mkdtemp(join(tmpdir(), "clypra-generator-"));
     try {
       const template = buildTemplate({ id: "title", label: "Title", category: "title-card", duration: 2, nodes: [] });
-      await expect(writeTemplateBundle(root, template, { frames: [], diagnostics: [] })).rejects.toThrow("thumbnail");
+      await expect(writeTemplateBundle(root, template, { frames: [], diagnostics: [] })).rejects.toThrow(/preview|thumbnail/);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

@@ -1,6 +1,7 @@
 import {
   canonicalizeSceneDocument,
   normalizeTextTemplateArtifact,
+  TEXT_TEMPLATE_RENDERER_VERSION,
   textEffectConfigToScene,
   type TextTemplateArtifact,
 } from "@clypra-studio/engine";
@@ -70,5 +71,14 @@ export function generateTemplate(input: unknown, options: GeneratorValidationOpt
 
 /** The renderer currently requires revision at the type level, but does not read it. */
 export function asRenderableTemplate(artifact: TemplateDraftArtifact): TextTemplateArtifact {
-  return artifact as unknown as TextTemplateArtifact;
+  return {
+    ...artifact,
+    revision: {
+      revisionId: "draft",
+      contentHash: "draft",
+      schemaVersion: 4,
+      rendererVersion: TEXT_TEMPLATE_RENDERER_VERSION,
+      createdAt: new Date(0).toISOString(),
+    },
+  } as unknown as TextTemplateArtifact;
 }

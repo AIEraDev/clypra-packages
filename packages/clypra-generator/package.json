@@ -16,10 +16,10 @@
     "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
-    "@clypra-studio/engine": "workspace:*"
+    "@clypra-studio/engine": "workspace:*",
+    "@napi-rs/canvas": "^0.1.70"
   },
   "devDependencies": {
-    "@napi-rs/canvas": "^0.1.70",
     "tsup": "^8.3.5",
     "typescript": "~5.8.2",
     "vitest": "^3.2.4"

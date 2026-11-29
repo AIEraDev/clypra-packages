@@ -34,6 +34,7 @@ const SAFE_ANIMATION_PRESETS = new Set([
   "scale-in", "scale-out", "blur-in", "blur-out", "typewriter",
 ]);
 const UNSAFE_PATH_PARTS = new Set(["__proto__", "constructor", "prototype"]);
+const CSS_NAMED_COLORS = new Set("aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen transparent currentcolor none".split(" "));
 
 function error(code: string, message: string, path?: string): GeneratorDiagnostic {
   return { severity: "error", code, message, path };
@@ -49,7 +50,11 @@ function isObject(value: unknown): value is Record<string, unknown> {
 
 function isColor(value: string): boolean {
   const trimmed = value.trim();
-  return Boolean(trimmed) && /^(#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})|(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|color)\(|(?:transparent|currentcolor|none|[a-z]+)$|var\(--[^)]+\))/i.test(trimmed);
+  if (!trimmed) return false;
+  if (/^#[\da-f]{3,4}$|^#[\da-f]{6}$|^#[\da-f]{8}$/i.test(trimmed)) return true;
+  if (/^(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|color)\([^()]+\)$/i.test(trimmed)) return true;
+  if (/^var\(--[\w-]+\)$/.test(trimmed)) return true;
+  return CSS_NAMED_COLORS.has(trimmed.toLowerCase());
 }
 
 function checkColorStrings(value: unknown, path: string, diagnostics: GeneratorDiagnostic[]): void {
@@ -139,7 +144,20 @@ function checkControlValue(control: any, targetValue: unknown, diagnostics: Gene
   if (control.type === "enum" && Array.isArray(control.constraints?.options) && !control.constraints.options.some((option: any) => option.value === value)) {
     diagnostics.push(error("CONTROL_DEFAULT_OPTION", "Default value is not in the enum options", path));
   }
+  if (control.constraints) {
+    if (control.constraints.min !== undefined && control.constraints.max !== undefined && control.constraints.min > control.constraints.max) diagnostics.push(error("CONTROL_CONSTRAINTS", "min must not exceed max", path));
+    if (control.constraints.step !== undefined && (!Number.isFinite(control.constraints.step) || control.constraints.step <= 0)) diagnostics.push(error("CONTROL_CONSTRAINTS", "step must be positive", path));
+    if (Array.isArray(control.constraints.options) && new Set(control.constraints.options.map((option: any) => option.value)).size !== control.constraints.options.length) diagnostics.push(error("CONTROL_CONSTRAINTS", "enum options must be unique", path));
+  }
   if (targetValue === undefined) diagnostics.push(error("CONTROL_PATH_VALUE", "Control target has no current value", `${path}.target`));
+}
+
+function validateTemplateDependencies(artifact: TemplateDraftArtifact, diagnostics: GeneratorDiagnostic[]): void {
+  for (const [index, dependency] of (artifact.dependencies?.textEffects || []).entries()) {
+    if (!dependency.effectId || !dependency.revisionId || !dependency.contentHash) {
+      diagnostics.push(error("TEXT_EFFECT_DEPENDENCY", "Text-effect dependencies require effectId, revisionId, and contentHash", `dependencies.textEffects[${index}]`));
+    }
+  }
 }
 
 function validateEffectScene(scene: SceneDocument, diagnostics: GeneratorDiagnostic[]): void {
@@ -157,8 +175,8 @@ function validateEffectScene(scene: SceneDocument, diagnostics: GeneratorDiagnos
     "mask",
     "compositor",
   ];
-  if (glowIds.length === 0 || glowIds.some((id, index) => id !== `glow-${index + 1}`)) {
-    diagnostics.push(error("LAYER_ID", "Effect layers must use contiguous glow-1, glow-2, ... IDs and include glow-1", "scene.effectLayers"));
+  if (glowIds.some((id, index) => id !== `glow-${index + 1}`)) {
+    diagnostics.push(error("LAYER_ID", "Effect layers must use contiguous glow-1, glow-2, ... IDs when glow layers are present", "scene.effectLayers"));
   }
   const actualIds = scene.effectLayers.map((layer) => layer.id);
   if (actualIds.some((id, index) => id !== expectedIds[index]) || actualIds.length !== expectedIds.length) {
@@ -184,6 +202,12 @@ function validateEffectScene(scene: SceneDocument, diagnostics: GeneratorDiagnos
       return;
     }
     track.keyframes.forEach((keyframe, keyframeIndex) => {
+      if (!Number.isFinite(keyframe.time) || keyframe.time < 0 || keyframe.time > scene.timeline.duration) {
+        diagnostics.push(error("KEYFRAME_TIME", "Keyframe time must be finite and within the effect duration", `scene.timeline.tracks[${trackIndex}].keyframes[${keyframeIndex}].time`));
+      }
+      if (keyframe.easing && !["linear", "easeIn", "easeOut", "easeInOut"].includes(keyframe.easing)) {
+        diagnostics.push(error("KEYFRAME_EASING", `Unsupported keyframe easing: ${keyframe.easing}`, `scene.timeline.tracks[${trackIndex}].keyframes[${keyframeIndex}].easing`));
+      }
       if (!Number.isFinite(keyframe.value)) {
         diagnostics.push(error("KEYFRAME_VALUE", "Keyframe value must be finite", `scene.timeline.tracks[${trackIndex}].keyframes[${keyframeIndex}]`));
         return;
@@ -219,7 +243,7 @@ export function validateGeneratedTemplate(
   options: GeneratorValidationOptions = {},
 ): ValidationResult<TemplateDraftArtifact> {
   const diagnostics: GeneratorDiagnostic[] = [];
-  const engineDiagnostics = validateTextTemplateArtifact(artifact as unknown as TextTemplateArtifact);
+  const engineDiagnostics = validateTextTemplateArtifact(artifact as unknown as TextTemplateArtifact, { strictControlTargets: true });
   diagnostics.push(...engineDiagnostics.map((item) => ({ ...item, path: item.nodeId ? `document.nodes.${item.nodeId}` : undefined })));
 
   const metadata = artifact.metadata;
@@ -253,6 +277,7 @@ export function validateGeneratedTemplate(
   checkColorStrings(artifact, "", diagnostics);
   checkUris(artifact, "", diagnostics);
   checkFonts(artifact, "", options, diagnostics);
+  validateTemplateDependencies(artifact, diagnostics);
   return { ok: !diagnostics.some((item) => item.severity === "error"), value: artifact, diagnostics };
 }
 
