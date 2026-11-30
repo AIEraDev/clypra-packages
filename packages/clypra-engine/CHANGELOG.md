@@ -8,6 +8,7 @@
 
 ### Patch Changes
 
+- 0caf045: Add the packaged word-timed caption renderer, presets and public caption exports.
 - c7fe5f9: Apply text-template shape and native shadow opacity exactly once across Canvas2D render paths.
 
 ## 1.10.2
