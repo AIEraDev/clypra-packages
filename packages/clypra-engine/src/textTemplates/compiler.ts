@@ -436,14 +436,11 @@ export function compileTextTemplate(
     const resolvedWidth = flexPos?.width ?? (node.width === "auto" ? measuredSize?.width ?? 1 : evaluateNodeProperty(node, "width", Number(node.width), time, artifact.timing.duration));
     const resolvedHeight = flexPos?.height ?? (node.height === "auto" ? measuredSize?.height ?? 1 : evaluateNodeProperty(node, "height", Number(node.height), time, artifact.timing.duration));
 
-    const baseOpacity =
-      node.type === "shape"
-        ? (node.style.fillOpacity ?? 1)
-        : node.type === "media"
-          ? (node.style?.opacity ?? 1)
-          : node.type === "container"
-            ? (node.style?.opacity ?? 1)
-            : 1;
+    // Style-specific opacity is composed by the renderer for shapes, media,
+    // containers, and text panels. Keep only the container's node opacity in
+    // the compiled layer; otherwise fillOpacity/media opacity is multiplied
+    // once here and a second time by the renderer/host.
+    const baseOpacity = node.type === "container" ? (node.style?.opacity ?? 1) : 1;
 
     return {
       id: node.id,
