@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { createCanvas, loadImage } from "@napi-rs/canvas";
 import type { BundleWriteOptions, BundleWriteResult, GeneratedEffect, GeneratedTemplate, PreviewResult } from "./types.js";
 import { formatDiagnostics } from "./validation.js";
 
@@ -31,9 +32,46 @@ function reportText(kind: string, id: string, preview: PreviewResult, options: B
     "",
     `Font catalog: ${options.fontCatalogStatus || "not checked"}`,
     "",
+    options.filmstrip ? `Motion filmstrip: ${options.filmstrip.deterministic ? "deterministic" : "NON-DETERMINISTIC"} (${options.filmstrip.frames.length} frames)` : "Motion filmstrip: not rendered",
+    "",
     diagnostics.length ? formatDiagnostics(diagnostics) : "PASS: validation and preview rendered",
     "",
   ].join("\n");
+}
+
+async function writeFilmstrip(rootDir: string, filmstrip: NonNullable<BundleWriteOptions["filmstrip"]>): Promise<string[]> {
+  const jsonPath = join(rootDir, "filmstrip.json");
+  await writeFile(jsonPath, json({
+    deterministic: filmstrip.deterministic,
+    frames: filmstrip.frames.map((frame) => ({ index: frame.index, time: frame.time, pngDataUrl: pngDataUrl(frame.png) })),
+    diagnostics: filmstrip.diagnostics,
+  }));
+  const first = await loadImage(Buffer.from(filmstrip.frames[0].png));
+  const tileWidth = 360;
+  const tileHeight = Math.round(tileWidth * first.height / first.width);
+  const columns = Math.min(5, filmstrip.frames.length);
+  const rows = Math.ceil(filmstrip.frames.length / columns);
+  const gap = 8;
+  const canvas = createCanvas(columns * tileWidth + (columns + 1) * gap, rows * (tileHeight + 24) + (rows + 1) * gap);
+  const context = canvas.getContext("2d");
+  context.fillStyle = "#0b0b12";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  for (const [index, frame] of filmstrip.frames.entries()) {
+    const image = await loadImage(Buffer.from(frame.png));
+    const column = index % columns;
+    const row = Math.floor(index / columns);
+    const x = gap + column * (tileWidth + gap);
+    const y = gap + row * (tileHeight + 24 + gap);
+    context.drawImage(image, x, y, tileWidth, tileHeight);
+    context.fillStyle = "rgba(0,0,0,.72)";
+    context.fillRect(x, y, tileWidth, 24);
+    context.fillStyle = "#ffffff";
+    context.font = "700 12px Arial";
+    context.fillText(`${frame.time.toFixed(2)}s`, x + 8, y + 16);
+  }
+  const pngPath = join(rootDir, "filmstrip.png");
+  await writeFile(pngPath, canvas.toBuffer("image/png"));
+  return [pngPath, jsonPath];
 }
 
 async function writePreviewFrames(rootDir: string, preview: PreviewResult): Promise<string[]> {
@@ -70,7 +108,8 @@ export async function writeTemplateBundle(rootDir: string, generated: GeneratedT
   await writeFile(jsonPath, json({ template: generated.artifact, thumbnailDataUrl: pngDataUrl(thumbnailFrame.png) }));
   await writeFile(pngPath, thumbnailFrame.png);
   const previewFiles = await writePreviewFrames(rootDir, preview);
+  const filmstripFiles = options.filmstrip ? await writeFilmstrip(rootDir, options.filmstrip) : [];
   const reportPath = join(rootDir, "report.md");
   await writeFile(reportPath, reportText("Template", id, preview, options));
-  return { files: [jsonPath, pngPath, ...previewFiles, reportPath], reportPath };
+  return { files: [jsonPath, pngPath, ...previewFiles, ...filmstripFiles, reportPath], reportPath };
 }

@@ -13,6 +13,9 @@ import type {
   TemplateDraftArtifact,
 } from "./types.js";
 import { validateGeneratedEffect, validateGeneratedTemplate } from "./validation.js";
+import { resolveEffectConfig } from "./effectConfig.js";
+
+export { resolveEffectConfig } from "./effectConfig.js";
 
 export class GenerationValidationError extends Error {
   constructor(public readonly diagnostics: import("./types.js").GeneratorDiagnostic[]) {
@@ -22,7 +25,8 @@ export class GenerationValidationError extends Error {
 }
 
 export function buildEffect(input: EffectGenerationInput): GeneratedEffect {
-  const scene = canonicalizeSceneDocument(textEffectConfigToScene(input.config));
+  const config = resolveEffectConfig(input.config);
+  const scene = canonicalizeSceneDocument(textEffectConfigToScene(config));
   return {
     scene,
     effect: {
@@ -32,7 +36,7 @@ export function buildEffect(input: EffectGenerationInput): GeneratedEffect {
       description: input.description ?? "",
       tags: input.tags ?? [],
       published: input.published ?? false,
-      ...input.config,
+      ...config,
       schemaVersion: 2,
       scene,
     },

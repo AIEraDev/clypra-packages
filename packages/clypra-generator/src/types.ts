@@ -26,7 +26,8 @@ export interface EffectGenerationInput {
   description?: string;
   tags?: string[];
   published?: boolean;
-  config: TextEffectConfig;
+  /** Partial Studio config; omitted fields are filled from the engine defaults. */
+  config: Partial<TextEffectConfig>;
 }
 
 export interface GeneratedEffect {
@@ -64,6 +65,11 @@ export interface PreviewResult {
   diagnostics: GeneratorDiagnostic[];
 }
 
+export interface MotionFilmstripResult extends PreviewResult {
+  deterministic: boolean;
+  duplicateDiagnostics: GeneratorDiagnostic[];
+}
+
 export interface BundleWriteResult {
   files: string[];
   reportPath: string;
@@ -72,4 +78,5 @@ export interface BundleWriteResult {
 export interface BundleWriteOptions {
   fontCatalogStatus?: string;
   diagnostics?: GeneratorDiagnostic[];
+  filmstrip?: MotionFilmstripResult;
 }

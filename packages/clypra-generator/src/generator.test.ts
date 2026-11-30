@@ -5,9 +5,13 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { defaultConfig } from "@clypra-studio/engine";
-import { buildEffect, buildTemplate } from "./generator.js";
+import { createCanvas as nodeCreateCanvas } from "@napi-rs/canvas";
+import { buildEffect, buildTemplate, resolveEffectConfig } from "./generator.js";
 import { validateGeneratedEffect, validateGeneratedTemplate, EFFECT_CATEGORIES, TEMPLATE_CATEGORIES } from "./validation.js";
 import { writeEffectBundle, writeTemplateBundle } from "./delivery.js";
+import { renderMotionFilmstrip } from "./preview.js";
+
+(globalThis as typeof globalThis & { __clypraCreateCanvas?: typeof nodeCreateCanvas }).__clypraCreateCanvas = nodeCreateCanvas;
 
 const apiRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../clypra-api");
 const apiCheckoutAvailable = existsSync(join(apiRoot, "src/constants.ts"));
@@ -61,6 +65,135 @@ describe("Clypra generator", () => {
     expect(generated.scene.effectLayers.map((layer) => layer.id)).toEqual(["panel", "glow-1", "glow-2", "glow-3", "shadow", "extrusion", "duplicate-stack", "stroke", "fill", "mask", "compositor"]);
   });
 
+  it("merges partial effect input over fresh engine defaults", () => {
+    const generated = buildEffect({
+      id: "partial-effect",
+      name: "Partial effect",
+      category: "outline",
+      config: { text: "PARTIAL", fontFamily: "Poppins", autoFitText: true },
+    });
+
+    expect(generated.effect.text).toBe("PARTIAL");
+    expect(generated.effect.autoFitText).toBe(true);
+    expect(generated.effect.panelPaddingX).toBe(defaultConfig.panelPaddingX);
+    expect(generated.effect.glowLayers).toEqual(defaultConfig.glowLayers);
+    expect(resolveEffectConfig({ glowLayers: [{ enabled: true, color: "#00E5FF", blur: 18, opacity: 85, type: "outer" }] }).glowLayers).toHaveLength(1);
+  });
+
+  it("accepts every Studio text texture pattern", () => {
+    const patternTypes = ["chalk", "noise", "grunge", "carbon", "stripes", "film", "brushed", "marble", "halftone", "paper"] as const;
+    for (const patternType of patternTypes) {
+      const input = {
+        id: `pattern-${patternType}`,
+        name: `Pattern ${patternType}`,
+        category: "grunge",
+        config: { text: "TEXTURE", fillType: "pattern" as const, patternType, fillColor: "#FFFFFF" },
+      };
+      const generated = buildEffect(input);
+      const result = validateGeneratedEffect(input, generated);
+      expect(result.ok, `${patternType}: ${JSON.stringify(result.diagnostics)}`).toBe(true);
+      expect(generated.effect.patternType).toBe(patternType);
+      expect(generated.scene.effectLayers.find((layer) => layer.id === "fill")?.params.patternType).toBe(patternType);
+    }
+  });
+
+  it("preserves the full Studio effect capability surface", () => {
+    const input = {
+      id: "full-spectrum",
+      name: "Full spectrum",
+      category: "3d",
+      config: {
+        text: "FULL SPECTRUM",
+        effectName: "Full spectrum",
+        fontFamily: "Poppins",
+        fontWeight: 800,
+        fontStyle: "italic" as const,
+        fontSize: 78,
+        letterSpacing: 5,
+        lineHeight: 1.15,
+        fillType: "linear" as const,
+        fillColor: "#F7F7FF",
+        fillGradientAngle: 90,
+        fillGradientStops: [{ color: "#FFFFFF", offset: 0 }, { color: "#6D5DFB", offset: 100 }],
+        perCharFillEnabled: true,
+        charFillColors: ["#FF3D6E", "#FFD166", "#00E5FF"],
+        strokeEnabled: true,
+        strokeColor: "#101426",
+        strokeWidth: 5,
+        strokePosition: "outside" as const,
+        strokeOpacity: 95,
+        strokeLineJoin: "bevel" as const,
+        strokeBlur: 2,
+        strokeType: "neon" as const,
+        strokeColorSecondary: "#00E5FF",
+        strokeWidthSecondary: 2,
+        strokeFadeRange: 35,
+        glowLayers: [
+          { enabled: true, color: "#00E5FF", blur: 18, opacity: 80, type: "outer" as const, strength: 4, spread: 8 },
+          { enabled: true, color: "#6D5DFB", blur: 32, opacity: 55, type: "outer" as const, strength: 3, spread: 12 },
+          { enabled: true, color: "#FF3D6E", blur: 46, opacity: 35, type: "inner" as const, strength: 2, spread: 5 },
+        ],
+        shadowEnabled: true,
+        shadowType: "inner" as const,
+        shadowColor: "#000000",
+        shadowBlur: 6,
+        shadowOffsetX: 2,
+        shadowOffsetY: 3,
+        shadowOpacity: 70,
+        bevelEnabled: true,
+        bevelDepth: 7,
+        bevelHighlight: "#FFFFFF",
+        bevelShadow: "#111111",
+        bevelDirection: "bottom-right" as const,
+        bevelCoreColor: "#DDDDDD",
+        bevelEdgeColor: "#6D5DFB",
+        bevelEdgeWidth: 3,
+        bevelBlur: 2,
+        bevelBlurColor: "#5B4BDB",
+        bevelPerspectiveEnabled: true,
+        bevelVanishingPointX: 40,
+        bevelVanishingPointY: 80,
+        bevelFocalLength: 400,
+        stackEnabled: true,
+        stackCount: 4,
+        stackOffsetX: 7,
+        stackOffsetY: -6,
+        stackOpacityDecay: 18,
+        stackColor1: "#FF3D6E",
+        stackColor2: "#FFD166",
+        stackColor3: "#00E5FF",
+        stackColor4: "#AA00FF",
+        panelEnabled: true,
+        panelColor: "#0B1020",
+        panelOpacity: 88,
+        panelRadius: 20,
+        panelPaddingX: 30,
+        panelPaddingY: 14,
+        panelStrokeEnabled: true,
+        panelStrokeColor: "#6D5DFB",
+        panelStrokeWidth: 2,
+        canvasWidth: 1000,
+        canvasHeight: 240,
+        textPosX: "center" as const,
+        textPosY: "middle" as const,
+        autoFitText: true,
+        wrapText: true,
+      },
+    };
+
+    const generated = buildEffect(input);
+    const result = validateGeneratedEffect(input, generated, { fontCatalog: ["Poppins"], strictFontCatalog: true });
+    expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true);
+    expect(generated.effect.fillType).toBe("linear");
+    expect(generated.effect.perCharFillEnabled).toBe(true);
+    expect(generated.effect.glowLayers).toHaveLength(3);
+    expect(generated.effect.bevelPerspectiveEnabled).toBe(true);
+    expect(generated.effect.stackEnabled).toBe(true);
+    expect(generated.effect.panelStrokeEnabled).toBe(true);
+    expect(generated.scene.text.autoFitText).toBe(true);
+    expect(generated.scene.effectLayers.find((layer) => layer.id === "stroke")?.params.strokeFadeRange).toBe(35);
+  });
+
   it("rejects wrong effect layer order and out-of-range keyframes", () => {
     const input = { id: "neon-title", name: "Neon title", category: "neon", config: { ...defaultConfig, effectName: "Neon title" } };
     const generated = buildEffect(input);
@@ -112,5 +245,97 @@ describe("Clypra generator", () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  it("validates seeded split animation and property keyframes, and renders a deterministic filmstrip", () => {
+    const generated = buildTemplate({
+      id: "motion-regression",
+      label: "Motion regression",
+      category: "kinetic-type",
+      duration: 3,
+      fps: 30,
+      canvasWidth: 640,
+      canvasHeight: 360,
+      timing: {
+        duration: 3,
+        fps: 30,
+        durationPolicy: "stretch",
+        intro: { start: 0, end: 0.9 },
+        outro: { start: 2.5, end: 3 },
+      },
+      nodes: [
+        {
+          id: "backdrop",
+          type: "shape",
+          shapeType: "rectangle",
+          x: 0,
+          y: 0,
+          width: 640,
+          height: 360,
+          style: { fillColor: "#101426" },
+          animation: { in: "none", out: "none", inDuration: 0, outDuration: 0, hold: "full" },
+        },
+        {
+          id: "headline",
+          type: "text",
+          text: "MOTION",
+          x: 80,
+          y: 140,
+          width: 480,
+          height: 80,
+          style: { fontFamily: "Inter", fontSize: 56, fontWeight: 700, textColor: "#FFFFFF" },
+          splitAnimator: {
+            splitBy: "character",
+            direction: "random",
+            randomSeed: 42,
+            overlap: 0.35,
+            delayPerUnit: 0,
+            easing: "ease-out",
+            initialTransform: { y: 36, opacity: 0, blur: 4 },
+          },
+          animation: {
+            in: "none",
+            out: "fade",
+            inDuration: 0,
+            outDuration: 0.4,
+            hold: "full",
+            propertyKeyframes: {
+              x: { keyframes: [{ time: 0.2, value: 80 }, { time: 0.8, value: 96, easing: "ease-out" }] },
+            },
+          },
+        },
+      ],
+    });
+
+    const result = validateGeneratedTemplate(generated.artifact);
+    expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true);
+    const filmstrip = renderMotionFilmstrip(generated, 8);
+    expect(filmstrip.frames).toHaveLength(12);
+    expect(filmstrip.deterministic).toBe(true);
+    expect(filmstrip.diagnostics).toEqual([]);
+  });
+
+  it("requires a seed for random split animation", () => {
+    const generated = buildTemplate({
+      id: "unseeded-motion",
+      label: "Unseeded motion",
+      category: "kinetic-type",
+      duration: 2,
+      nodes: [{
+        id: "headline",
+        type: "text",
+        text: "MOTION",
+        x: 0,
+        y: 0,
+        width: 400,
+        height: 80,
+        style: { fontFamily: "Inter", fontSize: 48, fontWeight: 700, textColor: "#FFFFFF" },
+        splitAnimator: { splitBy: "character", direction: "random" },
+        animation: { in: "none", out: "none", inDuration: 0, outDuration: 0, hold: "full" },
+      }],
+    });
+    const result = validateGeneratedTemplate(generated.artifact);
+    expect(result.ok).toBe(false);
+    expect(result.diagnostics.some((item) => item.code === "SPLIT_RANDOM_SEED")).toBe(true);
   });
 });

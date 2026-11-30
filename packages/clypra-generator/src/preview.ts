@@ -2,8 +2,9 @@ import {
   createCanvas,
   renderCanonicalToCanvas,
 } from "@clypra-studio/engine";
-import type { GeneratedEffect, GeneratedTemplate, PreviewFrame, PreviewResult } from "./types.js";
+import type { GeneratedEffect, GeneratedTemplate, MotionFilmstripResult, PreviewFrame, PreviewResult } from "./types.js";
 import { asRenderableTemplate } from "./generator.js";
+import { previewFontDiagnostics } from "./fontRegistry.js";
 
 type CanvasLike = {
   width: number;
@@ -33,14 +34,29 @@ function canvasHasPixels(canvas: CanvasLike): boolean {
   return false;
 }
 
+function requestedFontFamilies(input: GeneratedEffect | GeneratedTemplate): string[] {
+  if ("scene" in input) return [input.scene.text.fontFamily];
+  const families: string[] = [];
+  for (const node of input.artifact.document.nodes) {
+    if (node.type !== "text") continue;
+    if (node.style.fontFamily) families.push(node.style.fontFamily);
+    for (const span of node.spans ?? []) if (span.fontFamily) families.push(span.fontFamily);
+  }
+  return families;
+}
+
 export function renderPreviewFrames(input: GeneratedEffect | GeneratedTemplate, frameTimes?: number[]): PreviewResult {
   const isTemplate = "artifact" in input;
   const width = isTemplate ? input.artifact.document.canvas.width : input.scene.canvas.width;
   const height = isTemplate ? input.artifact.document.canvas.height : input.scene.canvas.height;
   const duration = isTemplate ? input.artifact.timing.duration : input.scene.timeline.duration;
-  const times = frameTimes ?? [0, duration / 2, Math.max(0, duration - 1 / (isTemplate ? input.artifact.timing.fps : input.scene.timeline.fps))];
+  const frameStep = 1 / (isTemplate ? input.artifact.timing.fps : input.scene.timeline.fps);
+  const endInset = isTemplate ? frameStep * 2 : frameStep;
+  const times = frameTimes ?? [isTemplate ? frameStep : 0, duration / 2, Math.max(0, duration - endInset)];
   const frames: PreviewFrame[] = [];
   const diagnostics: import("./types.js").GeneratorDiagnostic[] = [];
+  diagnostics.push(...previewFontDiagnostics(requestedFontFamilies(input)));
+  if (diagnostics.some((item) => item.severity === "error")) return { frames, diagnostics };
 
   times.forEach((time, index) => {
     const canvas = createCanvas(width, height) as unknown as CanvasLike;
@@ -61,4 +77,57 @@ export function renderPreviewFrames(input: GeneratedEffect | GeneratedTemplate, 
     }
   });
   return { frames, diagnostics };
+}
+
+export function motionFilmstripTimes(input: GeneratedTemplate, count = 10): number[] {
+  const duration = input.artifact.timing.duration;
+  const frameStep = 1 / input.artifact.timing.fps;
+  const outroStart = input.artifact.timing.outro?.start ?? Math.max(0, duration - frameStep * 15);
+  const requested = Math.max(8, Math.floor(count));
+  const candidates = [
+    0,
+    0.1,
+    0.2,
+    0.3,
+    0.45,
+    0.6,
+    0.9,
+    1.2,
+    duration / 2,
+    outroStart,
+    outroStart + Math.max(0, duration - outroStart) / 2,
+    Math.max(0, duration - frameStep),
+  ];
+  const times = candidates
+    .map((time) => Math.max(0, Math.min(duration - frameStep, time)))
+    .filter((time) => Number.isFinite(time));
+  while (times.length < requested) {
+    const index = times.length;
+    times.push((duration - frameStep) * index / Math.max(1, requested - 1));
+  }
+  return [...new Set(times.map((time) => Number(time.toFixed(6))))].sort((left, right) => left - right);
+}
+
+export function renderMotionFilmstrip(input: GeneratedTemplate, count = 10): MotionFilmstripResult {
+  const times = motionFilmstripTimes(input, count);
+  const preview = renderPreviewFrames(input, times);
+  // A transparent template can intentionally be blank at the exact first frame
+  // before a panel, rule, or text begins, and at the exact final out frame.
+  // Keep that evidence in the filmstrip without treating it as a failed render;
+  // blank frames inside the motion remain errors.
+  const allowedBlankMessages = new Set([`Preview frame at ${times[0]}s is blank`, `Preview frame at ${times[times.length - 1]}s is blank`]);
+  preview.diagnostics = preview.diagnostics.filter((diagnostic) => !(diagnostic.code === "PREVIEW_BLANK" && allowedBlankMessages.has(diagnostic.message)));
+  const duplicate = renderPreviewFrames(input, times);
+  duplicate.diagnostics = duplicate.diagnostics.filter((diagnostic) => !(diagnostic.code === "PREVIEW_BLANK" && allowedBlankMessages.has(diagnostic.message)));
+  const duplicateDiagnostics: import("./types.js").GeneratorDiagnostic[] = [];
+  let deterministic = preview.frames.length === duplicate.frames.length;
+  if (deterministic) {
+    preview.frames.forEach((frame, index) => {
+      if (!Buffer.from(frame.png).equals(Buffer.from(duplicate.frames[index].png))) {
+        deterministic = false;
+        duplicateDiagnostics.push({ severity: "error", code: "PREVIEW_NON_DETERMINISTIC", message: `Motion frame at ${frame.time}s changed between identical renders` });
+      }
+    });
+  }
+  return { ...preview, deterministic, duplicateDiagnostics, diagnostics: [...preview.diagnostics, ...duplicateDiagnostics] };
 }

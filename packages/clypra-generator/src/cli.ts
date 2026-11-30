@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { createCanvas as nodeCreateCanvas } from "@napi-rs/canvas";
 import { buildEffect, buildTemplate, type EffectGenerationInput, type GeneratorDiagnostic, type GeneratorValidationOptions } from "./index.js";
 import { writeEffectBundle, writeTemplateBundle } from "./delivery.js";
-import { renderPreviewFrames } from "./preview.js";
+import { renderMotionFilmstrip, renderPreviewFrames } from "./preview.js";
 import { formatDiagnostics, validateGeneratedEffect, validateGeneratedTemplate } from "./validation.js";
 
 (globalThis as typeof globalThis & { __clypraCreateCanvas?: typeof nodeCreateCanvas }).__clypraCreateCanvas = nodeCreateCanvas;
@@ -21,6 +21,8 @@ interface ParsedArgs {
   frames?: string[];
   force: boolean;
   json: boolean;
+  allowAdminCategory: boolean;
+  filmstrip: boolean;
 }
 
 export interface CliOutput {
@@ -36,8 +38,8 @@ const defaultOutput: CliOutput = {
 function usage(): string {
   return [
     "Usage:",
-    "  clypra-generator validate <input.json> --kind effect|template [--font-catalog <file>] [--json]",
-    "  clypra-generator bundle <input.json> --kind effect|template --out <dir> [--font-catalog <file>] [--frames start,mid,end] [--force] [--json]",
+    "  clypra-generator validate <input.json> --kind effect|template [--font-catalog <file>] [--allow-admin-category] [--json]",
+    "  clypra-generator bundle <input.json> --kind effect|template --out <dir> [--font-catalog <file>] [--allow-admin-category] [--frames start,mid,end] [--filmstrip] [--force] [--json]",
   ].join("\n");
 }
 
@@ -56,6 +58,8 @@ function parseArgs(argv: string[]): ParsedArgs {
   let frames: string[] | undefined;
   let force = false;
   let json = false;
+  let allowAdminCategory = false;
+  let filmstrip = false;
   for (let index = 0; index < rest.length; index += 1) {
     const flag = rest[index];
     if (flag === "--kind") {
@@ -75,14 +79,19 @@ function parseArgs(argv: string[]): ParsedArgs {
       force = true;
     } else if (flag === "--json") {
       json = true;
+    } else if (flag === "--allow-admin-category") {
+      allowAdminCategory = true;
+    } else if (flag === "--filmstrip") {
+      filmstrip = true;
     } else {
       throw usageError(`Unknown option: ${flag}`);
     }
   }
   if (!kind) throw usageError("--kind is required");
   if (command === "bundle" && !outDir) throw usageError("bundle requires --out <dir>");
-  if (command === "validate" && (outDir || force || frames)) throw usageError("--out, --force, and --frames are only valid for bundle");
-  return { command, inputPath, kind, fontCatalogPath, outDir, frames, force, json };
+  if (command === "validate" && (outDir || force || frames || filmstrip)) throw usageError("--out, --force, --frames, and --filmstrip are only valid for bundle");
+  if (filmstrip && kind !== "template") throw usageError("--filmstrip is only valid for template bundles");
+  return { command, inputPath, kind, fontCatalogPath, outDir, frames, force, json, allowAdminCategory, filmstrip };
 }
 
 function parseFontCatalog(value: unknown): string[] {
@@ -115,7 +124,8 @@ function frameTimes(kind: Kind, generated: any, frames: string[] | undefined): n
   if (!frames) return undefined;
   const duration = kind === "template" ? generated.artifact.timing.duration : generated.scene.timeline.duration;
   const fps = kind === "template" ? generated.artifact.timing.fps : generated.scene.timeline.fps;
-  return frames.map((frame) => frame === "start" ? 0 : frame === "mid" ? duration / 2 : Math.max(0, duration - 1 / fps));
+  const frameStep = 1 / fps;
+  return frames.map((frame) => frame === "start" ? (kind === "template" ? frameStep : 0) : frame === "mid" ? duration / 2 : Math.max(0, duration - (kind === "template" ? frameStep * 2 : frameStep)));
 }
 
 function diagnostic(code: string, message: string, severity: GeneratorDiagnostic["severity"] = "error"): GeneratorDiagnostic {
@@ -149,7 +159,10 @@ export async function runCli(argv: string[], output: CliOutput = defaultOutput):
   try {
     const input = await readJson(resolve(args.inputPath));
     const catalog = args.fontCatalogPath ? parseFontCatalog(await readJson(resolve(args.fontCatalogPath))) : undefined;
-    const options: GeneratorValidationOptions = catalog ? { fontCatalog: catalog, strictFontCatalog: true } : {};
+    const options: GeneratorValidationOptions = {
+      ...(catalog ? { fontCatalog: catalog, strictFontCatalog: true } : {}),
+      allowAdminCategory: args.allowAdminCategory,
+    };
     const diagnostics: GeneratorDiagnostic[] = [];
     let generated: any;
     let validation;
@@ -187,9 +200,17 @@ export async function runCli(argv: string[], output: CliOutput = defaultOutput):
       return 3;
     }
     const catalogStatus = args.fontCatalogPath ? `checked (${catalog!.length} families)` : "not checked";
+    const motionFilmstrip = args.filmstrip && args.kind === "template" ? renderMotionFilmstrip(generated) : undefined;
+    if (motionFilmstrip) {
+      diagnostics.push(...motionFilmstrip.diagnostics);
+      if (motionFilmstrip.diagnostics.some((item) => item.severity === "error") || motionFilmstrip.frames.length === 0) {
+        emitResult(output, args.json, { ok: false, diagnostics });
+        return 3;
+      }
+    }
     const result = args.kind === "effect"
       ? await writeEffectBundle(outDir, generated, preview, { fontCatalogStatus: catalogStatus, diagnostics })
-      : await writeTemplateBundle(outDir, generated, preview, { fontCatalogStatus: catalogStatus, diagnostics });
+      : await writeTemplateBundle(outDir, generated, preview, { fontCatalogStatus: catalogStatus, diagnostics, filmstrip: motionFilmstrip });
     emitResult(output, args.json, { ok: true, diagnostics, bundlePath: result.reportPath });
     return 0;
   } catch (cause) {
