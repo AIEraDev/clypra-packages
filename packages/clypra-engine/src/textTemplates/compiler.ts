@@ -1,11 +1,13 @@
 import { cubicBezier, evaluateAnimatable } from "../templates/keyframes.js";
 import { assertValidTextTemplateArtifact } from "./validator.js";
 import { canonicalTemplateHash } from "./normalize.js";
+import { assertCompatibleTextTemplateRenderer } from "./compatibility.js";
 import type {
   CompiledTemplateRenderLayer,
   CompiledTextTemplate,
   TemplateContainerNode,
   TemplateControl,
+  TemplateControlTarget,
   TemplateNode,
   TemplateRenderContext,
   TemplateTextNode,
@@ -39,6 +41,23 @@ function setPath(target: any, path: string, value: unknown): void {
     cursor = cursor[part];
   }
   cursor[parts[parts.length - 1]] = value;
+}
+
+function transformTargetValue(value: unknown, target: TemplateControlTarget, fallback: unknown): unknown {
+  const transform = target.transform;
+  if (!transform) return value;
+  if (transform.kind === "linear") {
+    return typeof value === "number" && Number.isFinite(value)
+      ? value * transform.scale + transform.offset
+      : value;
+  }
+  if (transform.kind === "enumMap" && typeof value === "string" && Object.prototype.hasOwnProperty.call(transform.values, value)) {
+    return transform.values[value];
+  }
+  if (transform.kind === "enumMap" && typeof fallback === "string" && Object.prototype.hasOwnProperty.call(transform.values, fallback)) {
+    return transform.values[fallback];
+  }
+  return value;
 }
 
 function finite(value: unknown, fallback: number): number {
@@ -103,6 +122,8 @@ function resolveControls(
         : control.defaultValue;
     } else if (control.type === "boolean") {
       resolved[control.id] = value === true;
+    } else if (control.type === "enum" && control.constraints?.options && !control.constraints.options.some((option) => option.value === value)) {
+      resolved[control.id] = control.defaultValue;
     } else {
       resolved[control.id] = value;
     }
@@ -268,12 +289,19 @@ export function compileTextTemplate(
   context: TemplateRenderContext,
 ): CompiledTextTemplate {
   assertValidTextTemplateArtifact(artifact);
+  assertCompatibleTextTemplateRenderer(artifact);
   const resolvedControls = resolveControls(artifact.controls, context.controlValues);
   const document = clone(artifact.document);
 
   for (const control of artifact.controls || []) {
     const node = findNode(document.nodes, control.target.nodeId);
     if (node) setPath(node, control.target.propertyPath, resolvedControls[control.id]);
+    for (const target of control.additionalTargets || []) {
+      const additionalNode = findNode(document.nodes, target.nodeId);
+      if (additionalNode) {
+        setPath(additionalNode, target.propertyPath, transformTargetValue(resolvedControls[control.id], target, control.defaultValue));
+      }
+    }
   }
 
   // Also apply direct text, font, and color overrides from context.controlValues

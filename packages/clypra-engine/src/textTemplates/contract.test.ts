@@ -3,8 +3,14 @@ import { compileTextTemplate } from "./compiler.js";
 import { normalizeTextTemplateArtifact, resolveTemplateControlValues } from "./normalize.js";
 import { validateTextTemplateArtifact } from "./validator.js";
 import { TEXT_TEMPLATE_SCHEMA_VERSION } from "./contract.js";
+import { isTextTemplateRendererVersionNewer } from "./compatibility.js";
 
 describe("canonical text templates", () => {
+  it("compares renderer versions numerically", () => {
+    expect(isTextTemplateRendererVersionNewer("1.10.0", "1.6.0")).toBe(true);
+    expect(isTextTemplateRendererVersionNewer("1.6.0", "1.10.0")).toBe(false);
+  });
+
   it("normalizes the legacy layers payload into a canonical scene graph", () => {
     const artifact = normalizeTextTemplateArtifact({
       id: "lower-third",
@@ -56,6 +62,83 @@ describe("canonical text templates", () => {
       controlValues: { headline: "Updated" },
     });
     expect(compiled.layers.find((layer) => layer.id === "title")?.text).toBe("Updated");
+  });
+
+  it("applies clamped linear and enumMap values to additional targets", () => {
+    const artifact = normalizeTextTemplateArtifact({
+      id: "multi-target",
+      label: "Multi target",
+      category: "title-card",
+      duration: 2,
+      nodes: [
+        {
+          id: "title",
+          type: "text",
+          x: 0,
+          y: 0,
+          width: 500,
+          height: 100,
+          text: "Title",
+          style: { fontFamily: "Inter", fontSize: 48, fontWeight: 400, textColor: "#ffffff", textAlign: "left" },
+        },
+        {
+          id: "subtitle",
+          type: "text",
+          x: 0,
+          y: 100,
+          width: 500,
+          height: 80,
+          text: "Subtitle",
+          style: { fontFamily: "Inter", fontSize: 24, fontWeight: 400, textColor: "#ffffff", textAlign: "left" },
+        },
+      ],
+      controls: [
+        {
+          id: "size",
+          label: "Size",
+          type: "number",
+          defaultValue: 20,
+          constraints: { min: 10, max: 50 },
+          target: { nodeId: "title", propertyPath: "style.fontSize" },
+          additionalTargets: [{ nodeId: "subtitle", propertyPath: "style.fontSize", transform: { kind: "linear", scale: 0.5, offset: 2 } }],
+        },
+        {
+          id: "alignment",
+          label: "Alignment",
+          type: "enum",
+          defaultValue: "center",
+          constraints: { options: [{ value: "left", label: "Left" }, { value: "center", label: "Center" }] },
+          target: { nodeId: "title", propertyPath: "style.textAlign" },
+          additionalTargets: [{ nodeId: "subtitle", propertyPath: "style.fontWeight", transform: { kind: "enumMap", values: { left: 400, center: 700 } } }],
+        },
+      ],
+    });
+    const diagnostics = validateTextTemplateArtifact(artifact);
+    expect(diagnostics.filter((item) => item.severity === "error")).toHaveLength(0);
+    const compiled = compileTextTemplate(artifact, { target: "editor", time: 0, controlValues: { size: 100, alignment: "center" } });
+    const title = compiled.layers.find((layer) => layer.id === "title") as any;
+    const subtitle = compiled.layers.find((layer) => layer.id === "subtitle") as any;
+    expect(title.style.fontSize).toBe(50);
+    expect(subtitle.style.fontSize).toBe(27);
+    expect(title.style.textAlign).toBe("center");
+    expect(subtitle.style.fontWeight).toBe(700);
+  });
+
+  it("rejects invalid additional targets and conflicts", () => {
+    const artifact = normalizeTextTemplateArtifact({
+      id: "invalid-multi-target",
+      label: "Invalid multi target",
+      category: "title-card",
+      duration: 2,
+      nodes: [{ id: "title", type: "text", x: 0, y: 0, width: 500, height: 100, text: "Title", style: { fontFamily: "Inter", fontSize: 48, fontWeight: 400, textColor: "#fff", textAlign: "left" } }],
+      controls: [
+        { id: "one", label: "One", type: "text", defaultValue: "x", target: { nodeId: "title", propertyPath: "text" }, additionalTargets: [{ nodeId: "title", propertyPath: "__proto__.text" }] },
+        { id: "two", label: "Two", type: "text", defaultValue: "y", target: { nodeId: "title", propertyPath: "text" } },
+      ],
+    });
+    const codes = validateTextTemplateArtifact(artifact).filter((item) => item.severity === "error").map((item) => item.code);
+    expect(codes).toContain("UNSAFE_TARGET");
+    expect(codes).toContain("CONTROL_TARGET_CONFLICT");
   });
 
   it("rejects controls that target unknown nodes", () => {

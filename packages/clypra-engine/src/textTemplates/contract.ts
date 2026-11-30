@@ -9,7 +9,7 @@ import type {
 
 export const TEXT_TEMPLATE_KIND = "text-template" as const;
 export const TEXT_TEMPLATE_SCHEMA_VERSION = 4 as const;
-export const TEXT_TEMPLATE_RENDERER_VERSION = "1.5.0" as const;
+export const TEXT_TEMPLATE_RENDERER_VERSION = "1.6.0" as const;
 
 export type TemplateControlType =
   | "text"
@@ -35,6 +35,27 @@ export interface TemplateControlConstraints {
   allowedMimeTypes?: string[];
 }
 
+export interface TemplateControlLinearTransform {
+  kind: "linear";
+  scale: number;
+  offset: number;
+}
+
+export interface TemplateControlEnumMapTransform {
+  kind: "enumMap";
+  values: Record<string, string | number | boolean | null>;
+}
+
+export type TemplateControlTransform =
+  | TemplateControlLinearTransform
+  | TemplateControlEnumMapTransform;
+
+export interface TemplateControlTarget {
+  nodeId: string;
+  propertyPath: string;
+  transform?: TemplateControlTransform;
+}
+
 export interface TemplateControl {
   id: string;
   label: string;
@@ -44,10 +65,10 @@ export interface TemplateControl {
   required?: boolean;
   defaultValue: string | number | boolean | null;
   constraints?: TemplateControlConstraints;
-  target: {
-    nodeId: string;
-    propertyPath: string;
-  };
+  /** Required primary target retained for compatibility with existing artifacts. */
+  target: Omit<TemplateControlTarget, "transform">;
+  /** Additional node targets are applied after the primary target, in order. */
+  additionalTargets?: TemplateControlTarget[];
 }
 
 export interface TemplateProtectedRegion {
