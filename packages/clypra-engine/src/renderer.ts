@@ -4,7 +4,7 @@ import { drawPerCharText, shouldUsePerCharFill } from "./engine/perCharFill";
 import { DEFAULT_CANVAS_WIDTH, DEFAULT_CANVAS_HEIGHT } from "./engine/schema";
 import { createCanvas, releaseCanvas } from "./platform";
 import { drawRoundedRect } from "./canvas-utils";
-import { seededRandom, textSeed, hexToRgb, mixHexColor } from "./engine/procedural/utils";
+import { seededRandom, textSeed, hexToRgb, hexToRgba, mixHexColor } from "./engine/procedural/utils";
 
 type Canvas2DContext = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -192,10 +192,17 @@ export function renderTextEffectCore(ctx: CanvasRenderingContext2D | OffscreenCa
   // Helper using offscreen shadow projection trick
   const renderWithShadowTrick = (mode: "fill" | "stroke", sColor: string, sBlur: number, sOffsetX: number, sOffsetY: number, opacity: number, overrideStyle = "#000", spread = 0) => {
     ctx.save();
-    ctx.globalAlpha = opacity / 100;
+    const normalizedOpacity = Math.max(0, Math.min(100, opacity)) / 100;
+    // Native Canvas implementations do not consistently apply globalAlpha
+    // to shadow pixels. Encode opacity in the shadow color for hex colors so
+    // the shadow path has the same result as browser Canvas2D.
+    const shadowColor = /^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(sColor)
+      ? hexToRgba(sColor, normalizedOpacity)
+      : sColor;
+    ctx.globalAlpha = /^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(sColor) ? 1 : normalizedOpacity;
 
     const shiftX = 10000; // Shift offscreen
-    ctx.shadowColor = sColor;
+    ctx.shadowColor = shadowColor;
     ctx.shadowBlur = sBlur;
     ctx.shadowOffsetX = shiftX + sOffsetX;
     ctx.shadowOffsetY = sOffsetY;
