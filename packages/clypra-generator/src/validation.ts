@@ -4,6 +4,7 @@ import {
   validateEffectDefinition,
   validateTextTemplateArtifact,
   type SceneDocument,
+  type TextEffectConfig,
   type TextTemplateArtifact,
   type TemplateNode,
 } from "@clypra-studio/engine";
@@ -16,6 +17,7 @@ import type {
   TemplateDraftArtifact,
   ValidationResult,
 } from "./types.js";
+import { resolveEffectConfig } from "./effectConfig.js";
 
 export const EFFECT_CATEGORIES = [
   "essentials", "neon", "3d", "glitch", "gradient", "outline", "cinematic",
@@ -91,14 +93,44 @@ function checkUris(value: unknown, path: string, diagnostics: GeneratorDiagnosti
   }
 }
 
+function editDistance(left: string, right: string): number {
+  const previous = Array.from({ length: right.length + 1 }, (_, index) => index);
+  for (let row = 1; row <= left.length; row += 1) {
+    const current = [row];
+    for (let column = 1; column <= right.length; column += 1) {
+      current[column] = Math.min(
+        current[column - 1] + 1,
+        previous[column] + 1,
+        previous[column - 1] + (left[row - 1] === right[column - 1] ? 0 : 1),
+      );
+    }
+    for (let column = 0; column <= right.length; column += 1) previous[column] = current[column];
+  }
+  return previous[right.length];
+}
+
+function nearestFont(font: string, catalog: string[]): string | undefined {
+  if (!catalog.length) return undefined;
+  const normalized = font.trim().toLowerCase();
+  return catalog
+    .map((candidate) => ({ candidate, distance: editDistance(normalized, candidate.toLowerCase()) }))
+    .sort((left, right) => left.distance - right.distance || left.candidate.localeCompare(right.candidate))[0]?.candidate;
+}
+
 function checkFonts(value: unknown, path: string, options: GeneratorValidationOptions, diagnostics: GeneratorDiagnostic[]): void {
   if (!options.fontCatalog || !isObject(value)) return;
-  const fonts = new Set(Array.from(options.fontCatalog, (font) => font.toLowerCase()));
+  const catalog = Array.from(options.fontCatalog, (font) => String(font)).filter(Boolean);
+  const fonts = new Set(catalog.map((font) => font.toLowerCase()));
   for (const [key, child] of Object.entries(value)) {
     const childPath = path ? `${path}.${key}` : key;
     if (key === "fontFamily" && typeof child === "string" && !fonts.has(child.toLowerCase())) {
       const diagnostic = options.strictFontCatalog ? error : warning;
-      diagnostics.push(diagnostic("FONT_CATALOG", `Font is not present in the supplied catalog: ${child}`, childPath));
+      const nearest = nearestFont(child, catalog);
+      diagnostics.push(diagnostic(
+        "FONT_NOT_IN_CATALOG",
+        `Font is not present in the supplied catalog: ${child}${nearest ? `; nearest match: ${nearest}` : ""}`,
+        childPath,
+      ));
     }
     checkFonts(child, childPath, options, diagnostics);
   }
@@ -221,10 +253,40 @@ function validateEffectScene(scene: SceneDocument, diagnostics: GeneratorDiagnos
 
 function validateTemplateAnimation(node: TemplateNode, path: string, diagnostics: GeneratorDiagnostic[]): void {
   const animation = node.animation as any;
-  if (!animation) return;
-  for (const slot of ["in", "out"]) {
+  if (animation) for (const slot of ["in", "out"]) {
     if (typeof animation[slot] === "string" && !SAFE_ANIMATION_PRESETS.has(animation[slot])) {
       diagnostics.push(error("ANIMATION_PRESET", `Preset ${animation[slot]} is not accepted by the engine zod enum`, `${path}.animation.${slot}`));
+    }
+  }
+
+  const split = (node as any).splitAnimator;
+  if (split) {
+    if (animation?.in && animation.in !== "none") diagnostics.push(error("SPLIT_ANIMATION_IN", "splitAnimator is driven by animation.inDuration; set animation.in to none", `${path}.animation.in`));
+    if (!["character", "word", "line"].includes(split.splitBy)) diagnostics.push(error("SPLIT_MODE", "splitAnimator.splitBy must be character, word, or line", `${path}.splitAnimator.splitBy`));
+    if (!["start-to-end", "end-to-start", "center-out", "edges-in", "random"].includes(split.direction)) diagnostics.push(error("SPLIT_DIRECTION", "splitAnimator.direction is not supported by the engine", `${path}.splitAnimator.direction`));
+    if (split.direction === "random" && !Number.isFinite(split.randomSeed)) diagnostics.push(error("SPLIT_RANDOM_SEED", "Random splitAnimator direction requires a finite randomSeed", `${path}.splitAnimator.randomSeed`));
+    if (!Number.isFinite(split.overlap) || split.overlap < 0 || split.overlap > 1) diagnostics.push(error("SPLIT_OVERLAP", "splitAnimator.overlap must be between 0 and 1", `${path}.splitAnimator.overlap`));
+    if (!Number.isFinite(split.delayPerUnit) || split.delayPerUnit < 0) diagnostics.push(error("SPLIT_DELAY", "splitAnimator.delayPerUnit must be a non-negative number", `${path}.splitAnimator.delayPerUnit`));
+    const transform = split.initialTransform;
+    if (!transform || typeof transform !== "object") diagnostics.push(error("SPLIT_TRANSFORM", "splitAnimator.initialTransform is required", `${path}.splitAnimator.initialTransform`));
+    else for (const [key, value] of Object.entries(transform)) if (!Number.isFinite(value)) diagnostics.push(error("SPLIT_TRANSFORM", `splitAnimator.initialTransform.${key} must be finite`, `${path}.splitAnimator.initialTransform.${key}`));
+    if (split.easing === "cubic-bezier") {
+      const bezier = split.bezier;
+      if (!bezier || !Number.isFinite(bezier.x1) || !Number.isFinite(bezier.y1) || !Number.isFinite(bezier.x2) || !Number.isFinite(bezier.y2)) diagnostics.push(error("SPLIT_BEZIER", "cubic-bezier splitAnimator easing requires finite bezier control points", `${path}.splitAnimator.bezier`));
+    }
+  }
+
+  const propertyKeyframes = animation?.propertyKeyframes;
+  if (propertyKeyframes && typeof propertyKeyframes === "object") {
+    const supported = new Set(["x", "y", "width", "height"]);
+    for (const [property, value] of Object.entries(propertyKeyframes)) {
+      if (!supported.has(property)) diagnostics.push(error("PROPERTY_KEYFRAME_PATH", `Engine 2.0.0 renders propertyKeyframes only for x, y, width, and height: ${property}`, `${path}.animation.propertyKeyframes.${property}`));
+      const keyframes = (value as any)?.keyframes;
+      if (!Array.isArray(keyframes) || keyframes.length === 0) diagnostics.push(error("PROPERTY_KEYFRAME_EMPTY", "propertyKeyframes entries require a non-empty keyframes array", `${path}.animation.propertyKeyframes.${property}`));
+      keyframes?.forEach((keyframe: any, index: number) => {
+        if (!Number.isFinite(keyframe?.time) || keyframe.time < 0) diagnostics.push(error("PROPERTY_KEYFRAME_TIME", "Keyframe time must be a finite non-negative number", `${path}.animation.propertyKeyframes.${property}.keyframes[${index}].time`));
+        if (!Number.isFinite(keyframe?.value)) diagnostics.push(error("PROPERTY_KEYFRAME_VALUE", "Geometry keyframe value must be finite", `${path}.animation.propertyKeyframes.${property}.keyframes[${index}].value`));
+      });
     }
   }
 }
@@ -281,8 +343,7 @@ export function validateGeneratedTemplate(
   return { ok: !diagnostics.some((item) => item.severity === "error"), value: artifact, diagnostics };
 }
 
-function effectDefinitionForZod(input: EffectGenerationInput, generated: GeneratedEffect): Record<string, unknown> {
-  const config = input.config;
+function effectDefinitionForZod(input: EffectGenerationInput, config: TextEffectConfig, generated: GeneratedEffect): Record<string, unknown> {
   return {
     id: input.id,
     name: input.name,
@@ -291,8 +352,8 @@ function effectDefinitionForZod(input: EffectGenerationInput, generated: Generat
     tags: input.tags ?? [],
     schemaVersion: 2,
     font: { family: config.fontFamily, weight: config.fontWeight, style: config.fontStyle, letterSpacing: config.letterSpacing, lineHeight: config.lineHeight },
-    fills: [{ type: config.fillType, color: config.fillColor, gradient: { angle: config.fillGradientAngle, stops: config.fillGradientStops }, perCharFillEnabled: config.perCharFillEnabled, charFillColors: config.charFillColors }],
-    strokes: [{ enabled: config.strokeEnabled, color: config.strokeColor, width: config.strokeWidth, position: config.strokePosition, opacity: config.strokeOpacity, lineJoin: config.strokeLineJoin, blur: config.strokeBlur, type: config.strokeType === "single" ? "solid" : "gradient", colorSecondary: config.strokeColorSecondary, widthSecondary: config.strokeWidthSecondary }],
+    fills: [{ type: config.fillType, color: config.fillColor, patternType: config.patternType, gradient: { angle: config.fillGradientAngle, stops: config.fillGradientStops }, perCharFillEnabled: config.perCharFillEnabled, charFillColors: config.charFillColors }],
+    strokes: [{ enabled: config.strokeEnabled, color: config.strokeColor, width: config.strokeWidth, position: config.strokePosition, opacity: config.strokeOpacity, lineJoin: config.strokeLineJoin, blur: config.strokeBlur, type: config.strokeType === "single" ? "solid" : "gradient", colorSecondary: config.strokeColorSecondary, widthSecondary: config.strokeWidthSecondary, fadeRange: config.strokeFadeRange === undefined ? undefined : [0, config.strokeFadeRange] }],
     shadows: [{ enabled: config.shadowEnabled, type: config.shadowType, color: config.shadowColor, blur: config.shadowBlur, offset: { x: config.shadowOffsetX, y: config.shadowOffsetY }, opacity: config.shadowOpacity }],
     bevel: config.bevelEnabled ? { enabled: true, depth: config.bevelDepth, highlight: config.bevelHighlight, shadow: config.bevelShadow, direction: config.bevelDirection, coreColor: config.bevelCoreColor, edgeColor: config.bevelEdgeColor, edgeWidth: config.bevelEdgeWidth, blur: config.bevelBlur, blurColor: config.bevelBlurColor, perspectiveEnabled: config.bevelPerspectiveEnabled, vanishingPointX: config.bevelVanishingPointX, vanishingPointY: config.bevelVanishingPointY, focalLength: config.bevelFocalLength } : undefined,
     glows: config.glowLayers,
@@ -308,17 +369,18 @@ export function validateGeneratedEffect(
   options: GeneratorValidationOptions = {},
 ): ValidationResult<GeneratedEffect> {
   const diagnostics: GeneratorDiagnostic[] = [];
+  const config = resolveEffectConfig(input.config);
   if (!SAFE_EFFECT_ID.test(input.id)) diagnostics.push(error("EFFECT_ID_FORMAT", "Effect id must match ^[a-z0-9-]+$", "id"));
   if (!(EFFECT_CATEGORIES as readonly string[]).includes(input.category)) diagnostics.push(error("EFFECT_CATEGORY", `Unknown effect category: ${input.category}`, "category"));
   if (input.category === "caption" && !options.allowAdminCategory) diagnostics.push(error("ADMIN_CATEGORY", "caption effects require admin authorization", "category"));
-  if (!input.config.text.trim()) diagnostics.push(error("EMPTY_TEXT", "Effect text must not be empty", "config.text"));
-  if (!Number.isFinite(input.config.canvasWidth) || input.config.canvasWidth <= 0 || !Number.isFinite(input.config.canvasHeight) || input.config.canvasHeight <= 0) diagnostics.push(error("CANVAS_SIZE", "Effect canvas dimensions must be positive finite numbers", "config.canvas"));
-  if (!Number.isInteger(input.config.fontWeight) || input.config.fontWeight < 100 || input.config.fontWeight > 900) diagnostics.push(error("FONT_WEIGHT", "Font weight must be an integer from 100 to 900", "config.fontWeight"));
+  if (!config.text.trim()) diagnostics.push(error("EMPTY_TEXT", "Effect text must not be empty", "config.text"));
+  if (!Number.isFinite(config.canvasWidth) || config.canvasWidth <= 0 || !Number.isFinite(config.canvasHeight) || config.canvasHeight <= 0) diagnostics.push(error("CANVAS_SIZE", "Effect canvas dimensions must be positive finite numbers", "config.canvas"));
+  if (!Number.isInteger(config.fontWeight) || config.fontWeight < 100 || config.fontWeight > 900) diagnostics.push(error("FONT_WEIGHT", "Font weight must be an integer from 100 to 900", "config.fontWeight"));
   validateEffectScene(generated.scene, diagnostics);
-  const zodResult = validateEffectDefinition(effectDefinitionForZod(input, generated));
+  const zodResult = validateEffectDefinition(effectDefinitionForZod(input, config, generated));
   if (!zodResult.success) diagnostics.push(...formatValidationErrors(zodResult.error).map((message) => error("ENGINE_ZOD", message)));
-  checkColorStrings(input.config, "config", diagnostics);
-  checkFonts(input.config, "config", options, diagnostics);
+  checkColorStrings(config, "config", diagnostics);
+  checkFonts(config, "config", options, diagnostics);
   return { ok: !diagnostics.some((item) => item.severity === "error"), value: generated, diagnostics };
 }
 

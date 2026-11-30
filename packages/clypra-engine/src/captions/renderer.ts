@@ -92,6 +92,23 @@ export function renderCaptionToCanvas(
 
     const isActive = box.isActive;
 
+    if (isActive && preset.activeBackgroundColor) {
+      ctx.save();
+      ctx.fillStyle = preset.activeBackgroundColor;
+      const padX = (preset.activeBackgroundPaddingX ?? 8) * scale;
+      const padY = (preset.activeBackgroundPaddingY ?? 4) * scale;
+      const radius = (preset.activeBackgroundBorderRadius ?? 5) * scale;
+      const bgX = box.x - padX;
+      const bgY = box.y - padY / 2;
+      const bgW = box.width + padX * 2;
+      const bgH = box.height + padY;
+      ctx.beginPath();
+      if (typeof ctx.roundRect === "function") ctx.roundRect(bgX, bgY, bgW, bgH, radius);
+      else ctx.rect(bgX, bgY, bgW, bgH);
+      ctx.fill();
+      ctx.restore();
+    }
+
     // Apply active-word scale animation (centered on word)
     if (isActive && preset.activeScale && preset.activeScale !== 1.0) {
       const centerX = box.x + box.width / 2;

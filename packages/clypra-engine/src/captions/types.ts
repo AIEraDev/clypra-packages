@@ -52,6 +52,10 @@ export interface CaptionPresetDefinition {
   activeColor: string;
   activeScale?: number;
   activeWordAnim?: "none" | "pop" | "glow" | "bounce";
+  activeBackgroundColor?: string;
+  activeBackgroundPaddingX?: number;
+  activeBackgroundPaddingY?: number;
+  activeBackgroundBorderRadius?: number;
 
   // Stroke
   strokeEnabled: boolean;
