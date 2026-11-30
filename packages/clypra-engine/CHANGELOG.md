@@ -1,5 +1,15 @@
 # [2.3.0](https://github.com/AIEraDev/clypra-studio/compare/v2.2.0...v2.3.0) (2026-06-30)
 
+## 2.2.0
+
+### Minor Changes
+
+- a50ee1f: Add v4 multi-target template controls with linear and enumMap transforms and bump the template renderer compatibility version to 1.6.0.
+
+### Patch Changes
+
+- c7fe5f9: Apply text-template shape and native shadow opacity exactly once across Canvas2D render paths.
+
 ## 1.10.2
 
 ### Patch Changes

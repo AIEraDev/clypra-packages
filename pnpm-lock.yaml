@@ -189,7 +189,7 @@ importers:
   packages/ui:
     dependencies:
       '@clypra-studio/engine':
-        specifier: workspace:^1.10.1
+        specifier: workspace:*
         version: link:../clypra-engine
       '@clypra-studio/runtime':
         specifier: workspace:^0.2.4
