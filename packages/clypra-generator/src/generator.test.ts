@@ -9,7 +9,7 @@ import { createCanvas as nodeCreateCanvas } from "@napi-rs/canvas";
 import { buildEffect, buildTemplate, resolveEffectConfig } from "./generator.js";
 import { EDITOR_FONT_CATALOG } from "./editorFontCatalog.js";
 import { validateGeneratedEffect, validateGeneratedTemplate, EFFECT_CATEGORIES, TEMPLATE_CATEGORIES } from "./validation.js";
-import { writeEffectBundle, writeTemplateBundle } from "./delivery.js";
+import { templateContentBounds, writeEffectBundle, writeTemplateBundle } from "./delivery.js";
 import { renderMotionFilmstrip } from "./preview.js";
 
 (globalThis as typeof globalThis & { __clypraCreateCanvas?: typeof nodeCreateCanvas }).__clypraCreateCanvas = nodeCreateCanvas;
@@ -291,6 +291,26 @@ describe("Clypra generator", () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  it("computes padded template thumbnail bounds without cropping full-canvas backdrops", () => {
+    const template = buildTemplate({
+      id: "thumbnail-crop",
+      label: "Thumbnail crop",
+      category: "title-card",
+      duration: 2,
+      canvasWidth: 640,
+      canvasHeight: 360,
+      nodes: [
+        { id: "scrim", type: "shape", x: 0, y: 0, width: 640, height: 360, style: { fillColor: "rgba(0,0,0,.5)" } },
+        { id: "title", type: "text", x: 180, y: 120, width: 280, height: 80, text: "Title", style: { fontFamily: "Inter", fontSize: 48, fontWeight: 400, textColor: "#fff" } },
+      ],
+    });
+    const bounds = templateContentBounds(template);
+    expect(bounds?.x).toBe(156);
+    expect(bounds?.y).toBe(96);
+    expect(bounds?.width).toBe(328);
+    expect(bounds?.height).toBe(128);
   });
 
   it("validates seeded split animation and property keyframes, and renders a deterministic filmstrip", () => {

@@ -23,6 +23,46 @@ function middleFrame(preview: PreviewResult) {
   return preview.frames[Math.floor(preview.frames.length / 2)];
 }
 
+export function templateContentBounds(generated: GeneratedTemplate): { x: number; y: number; width: number; height: number } | undefined {
+  const { width: canvasWidth, height: canvasHeight } = generated.artifact.document.canvas;
+  const nodes = generated.artifact.document.nodes.filter((node: any) => {
+    const coversCanvas = node.x <= 0 && node.y <= 0 && node.width >= canvasWidth * 0.95 && node.height >= canvasHeight * 0.95;
+    return !coversCanvas && Number.isFinite(node.x) && Number.isFinite(node.y) && Number.isFinite(node.width) && Number.isFinite(node.height);
+  });
+  if (!nodes.length) return undefined;
+  const left = Math.min(...nodes.map((node: any) => node.x));
+  const top = Math.min(...nodes.map((node: any) => node.y));
+  const right = Math.max(...nodes.map((node: any) => node.x + Math.max(1, node.width)));
+  const bottom = Math.max(...nodes.map((node: any) => node.y + Math.max(1, node.height)));
+  const padding = Math.max(24, Math.round(Math.min(right - left, bottom - top) * 0.08));
+  return {
+    x: Math.max(0, left - padding),
+    y: Math.max(0, top - padding),
+    width: Math.min(canvasWidth, right + padding) - Math.max(0, left - padding),
+    height: Math.min(canvasHeight, bottom + padding) - Math.max(0, top - padding),
+  };
+}
+
+async function cropTemplateThumbnail(png: Uint8Array, generated: GeneratedTemplate): Promise<Uint8Array> {
+  const bounds = templateContentBounds(generated);
+  if (!bounds) return png;
+  try {
+    const image = await loadImage(Buffer.from(png));
+    const scaleX = image.width / generated.artifact.document.canvas.width;
+    const scaleY = image.height / generated.artifact.document.canvas.height;
+    const x = Math.max(0, Math.round(bounds.x * scaleX));
+    const y = Math.max(0, Math.round(bounds.y * scaleY));
+    const width = Math.min(image.width - x, Math.max(1, Math.round(bounds.width * scaleX)));
+    const height = Math.min(image.height - y, Math.max(1, Math.round(bounds.height * scaleY)));
+    const canvas = createCanvas(width, height);
+    canvas.getContext("2d").drawImage(image, -x, -y);
+    return new Uint8Array(canvas.toBuffer("image/png"));
+  } catch {
+    // Unit fixtures may use placeholder bytes; valid rendered previews are cropped.
+    return png;
+  }
+}
+
 function reportText(kind: string, id: string, preview: PreviewResult, options: BundleWriteOptions): string {
   const diagnostics = [...(options.diagnostics || []), ...preview.diagnostics];
   return [
@@ -105,8 +145,9 @@ export async function writeTemplateBundle(rootDir: string, generated: GeneratedT
   const jsonPath = join(rootDir, "template.json");
   const pngPath = join(rootDir, "thumbnail.png");
   const thumbnailFrame = middleFrame(preview);
-  await writeFile(jsonPath, json({ template: generated.artifact, thumbnailDataUrl: pngDataUrl(thumbnailFrame.png) }));
-  await writeFile(pngPath, thumbnailFrame.png);
+  const thumbnail = await cropTemplateThumbnail(thumbnailFrame.png, generated);
+  await writeFile(jsonPath, json({ template: generated.artifact, thumbnailDataUrl: pngDataUrl(thumbnail) }));
+  await writeFile(pngPath, thumbnail);
   const previewFiles = await writePreviewFrames(rootDir, preview);
   const filmstripFiles = options.filmstrip ? await writeFilmstrip(rootDir, options.filmstrip) : [];
   const reportPath = join(rootDir, "report.md");
