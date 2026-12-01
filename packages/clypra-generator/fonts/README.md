@@ -10,7 +10,8 @@ The families are licensed under the SIL Open Font License 1.1:
 - Montserrat: https://github.com/JulietaUla/Montserrat
 - Inter: https://github.com/rsms/inter
 - Outfit: https://github.com/Outfitio/Outfit-font
-- Fira Code: https://github.com/tonsky/FiraCode
+- Anton, Bebas Neue, Bangers, Dancing Script, Oswald, Pacifico, Permanent Marker,
+  Playfair Display, Press Start 2P and Raleway: https://github.com/google/fonts
 
 The generator registers the base family names and the editor's `* Variable`
 aliases. If a deployment supplies a different approved font directory, set

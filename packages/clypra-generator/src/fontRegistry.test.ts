@@ -9,6 +9,11 @@ describe("preview font registry", () => {
     expect(GlobalFonts.has("Inter Variable")).toBe(true);
     expect(GlobalFonts.has("Montserrat Variable")).toBe(true);
     expect(GlobalFonts.has("Outfit Variable")).toBe(true);
+    expect(GlobalFonts.has("Anton")).toBe(true);
+    expect(GlobalFonts.has("Bangers")).toBe(true);
+    expect(GlobalFonts.has("Permanent Marker")).toBe(true);
+    expect(GlobalFonts.has("Playfair Display Variable")).toBe(true);
+    expect(GlobalFonts.has("Press Start 2P")).toBe(true);
     expect(GlobalFonts.has("Fira Code")).toBe(false);
 
     const poppins = GlobalFonts.families.find(({ family }) => family === "Poppins");

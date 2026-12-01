@@ -27,7 +27,30 @@ const bundledFonts = [
   "Outfit-Bold.ttf",
   "Outfit-Black.ttf",
   "Poppins-Regular.ttf",
+  "Anton-400.woff2",
+  "BebasNeue-400.woff2",
+  "Bangers-400.woff2",
+  "DancingScript-Variable.woff2",
+  "Oswald-Variable.woff2",
+  "Pacifico-400.woff2",
+  "PermanentMarker-400.woff2",
+  "PlayfairDisplay-Variable.woff2",
+  "PressStart2P-400.woff2",
+  "Raleway-Variable.woff2",
 ] as const;
+
+const canonicalFamilyByFile: Partial<Record<(typeof bundledFonts)[number], string>> = {
+  "Anton-400.woff2": "Anton",
+  "BebasNeue-400.woff2": "Bebas Neue",
+  "Bangers-400.woff2": "Bangers",
+  "DancingScript-Variable.woff2": "Dancing Script Variable",
+  "Oswald-Variable.woff2": "Oswald Variable",
+  "Pacifico-400.woff2": "Pacifico",
+  "PermanentMarker-400.woff2": "Permanent Marker",
+  "PlayfairDisplay-Variable.woff2": "Playfair Display Variable",
+  "PressStart2P-400.woff2": "Press Start 2P",
+  "Raleway-Variable.woff2": "Raleway Variable",
+};
 
 const aliases: Record<string, string> = {
   "Inter Variable": "Inter",
@@ -55,6 +78,8 @@ export function registerPreviewFonts(fontDirectory?: string): string[] {
     const path = join(directory, file);
     if (!existsSync(path)) continue;
     if (GlobalFonts.registerFromPath(path)) registered.push(path);
+    const canonicalFamily = canonicalFamilyByFile[file];
+    if (canonicalFamily) GlobalFonts.registerFromPath(path, canonicalFamily);
   }
 
   for (const [alias, family] of Object.entries(aliases)) {

@@ -8,6 +8,7 @@ import {
   type TextTemplateArtifact,
   type TemplateNode,
 } from "@clypra-studio/engine";
+import { createCanvas } from "@napi-rs/canvas";
 import type {
   EffectGenerationInput,
   GeneratedEffect,
@@ -19,6 +20,7 @@ import type {
   ValidationResult,
 } from "./types.js";
 import { resolveEffectConfig } from "./effectConfig.js";
+import { registerPreviewFonts } from "./fontRegistry.js";
 
 export const EFFECT_CATEGORIES = [
   "essentials", "neon", "3d", "glitch", "gradient", "outline", "cinematic",
@@ -91,6 +93,38 @@ function checkUris(value: unknown, path: string, diagnostics: GeneratorDiagnosti
     } else {
       checkUris(child, childPath, diagnostics);
     }
+  }
+}
+
+function checkTextSpacing(
+  text: unknown,
+  fontFamily: unknown,
+  fontSize: unknown,
+  letterSpacing: unknown,
+  fontWeight: unknown,
+  path: string,
+  diagnostics: GeneratorDiagnostic[],
+): void {
+  if (typeof text !== "string" || !/\s/.test(text) || typeof fontSize !== "number" || !Number.isFinite(fontSize)) return;
+  const spacing = typeof letterSpacing === "number" && Number.isFinite(letterSpacing) ? letterSpacing : 0;
+  const minimum = fontSize * 0.25;
+  if (spacing < -minimum) {
+    diagnostics.push(error("LETTER_SPACING_TOO_TIGHT", `letterSpacing ${spacing} is too negative for readable word gaps; use at least ${-minimum.toFixed(2)}px`, `${path}.letterSpacing`));
+  }
+  if (typeof fontFamily !== "string" || !fontFamily.trim()) return;
+  try {
+    registerPreviewFonts();
+    const context = createCanvas(1, 1).getContext("2d");
+    const numericWeight = typeof fontWeight === "number" ? fontWeight : 400;
+    context.font = `${numericWeight} ${fontSize}px "${fontFamily}"`;
+    const measuredSpace = context.measureText(" ").width;
+    if (Number.isFinite(measuredSpace) && measuredSpace + spacing < minimum) {
+      diagnostics.push(error("SPACE_GLYPH_WIDTH", `The effective space glyph is ${(measuredSpace + spacing).toFixed(2)}px; it must be at least ${minimum.toFixed(2)}px (0.25em)`, `${path}.letterSpacing`));
+    }
+  } catch {
+    // Font registration and fallback are reported by the dedicated preview
+    // and catalog checks; spacing validation remains non-fatal if metrics are
+    // unavailable in a non-rendering environment.
   }
 }
 
@@ -349,6 +383,7 @@ export function validateGeneratedTemplate(
     validateTemplateAnimation(node, path, diagnostics);
     validateStyleRanges(node, path, diagnostics);
     if (node.type === "text" && node.text.length > 10_000) diagnostics.push(error("TEXT_LENGTH", "Text nodes must be at most 10,000 UTF-16 code units", `${path}.text`));
+    if (node.type === "text") checkTextSpacing(node.text, node.style.fontFamily, node.style.fontSize, node.style.letterSpacing, node.style.fontWeight, `${path}.style`, diagnostics);
   });
   artifact.controls.forEach((control) => {
     const path = `controls.${control.id}.target.propertyPath`;
@@ -409,6 +444,7 @@ export function validateGeneratedEffect(
   if (!zodResult.success) diagnostics.push(...formatValidationErrors(zodResult.error).map((message) => error("ENGINE_ZOD", message)));
   checkColorStrings(config, "config", diagnostics);
   checkFonts(config, "config", options, diagnostics);
+  checkTextSpacing(config.text, config.fontFamily, config.fontSize, config.letterSpacing, config.fontWeight, "config", diagnostics);
   return { ok: !diagnostics.some((item) => item.severity === "error"), value: generated, diagnostics };
 }
 

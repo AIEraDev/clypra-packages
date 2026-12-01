@@ -233,6 +233,24 @@ describe("Clypra generator", () => {
     ]));
   });
 
+  it("rejects compressed word spacing", () => {
+    const input = {
+      id: "tight-caption",
+      name: "Tight caption",
+      category: "caption",
+      config: {
+        ...defaultConfig,
+        text: "THIS CHANGES EVERYTHING",
+        letterSpacing: -40,
+      },
+    };
+    const result = validateGeneratedEffect(input, buildEffect(input), { allowAdminCategory: true });
+    expect(result.ok).toBe(false);
+    expect(result.diagnostics).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: "LETTER_SPACING_TOO_TIGHT", path: "config.letterSpacing" }),
+    ]));
+  });
+
   it.skipIf(!apiCheckoutAvailable)("keeps generator category lists equal to the API whitelists", async () => {
     const constants = await import(pathToFileURL(join(apiRoot, "src/constants.ts")).href);
     expect([...EFFECT_CATEGORIES]).toEqual([...constants.TEXT_EFFECT_CATEGORIES]);
