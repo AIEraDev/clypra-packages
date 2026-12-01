@@ -9,10 +9,11 @@ describe("preview font registry", () => {
     expect(GlobalFonts.has("Inter Variable")).toBe(true);
     expect(GlobalFonts.has("Montserrat Variable")).toBe(true);
     expect(GlobalFonts.has("Outfit Variable")).toBe(true);
-    expect(GlobalFonts.has("Fira Code")).toBe(true);
+    expect(GlobalFonts.has("Fira Code")).toBe(false);
 
     const poppins = GlobalFonts.families.find(({ family }) => family === "Poppins");
-    expect(poppins?.styles.some(({ weight }) => weight === 900)).toBe(true);
+    expect(poppins?.styles.some(({ weight }) => weight === 400)).toBe(true);
+    expect(poppins?.styles.some(({ weight }) => weight === 900)).toBe(false);
   });
 
   it("fails explicitly for a requested family that is not registered", () => {
@@ -23,4 +24,5 @@ describe("preview font registry", () => {
       }),
     ]);
   });
+
 });

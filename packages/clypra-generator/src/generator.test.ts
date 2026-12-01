@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { defaultConfig } from "@clypra-studio/engine";
 import { createCanvas as nodeCreateCanvas } from "@napi-rs/canvas";
 import { buildEffect, buildTemplate, resolveEffectConfig } from "./generator.js";
+import { EDITOR_FONT_CATALOG } from "./editorFontCatalog.js";
 import { validateGeneratedEffect, validateGeneratedTemplate, EFFECT_CATEGORIES, TEMPLATE_CATEGORIES } from "./validation.js";
 import { writeEffectBundle, writeTemplateBundle } from "./delivery.js";
 import { renderMotionFilmstrip } from "./preview.js";
@@ -203,6 +204,33 @@ describe("Clypra generator", () => {
     expect(result.ok).toBe(false);
     expect(result.diagnostics.some((item) => item.code === "LAYER_ORDER")).toBe(true);
     expect(result.diagnostics.some((item) => item.code === "KEYFRAME_RANGE")).toBe(true);
+  });
+
+  it("rejects editor-unbundled families and weights from the generated catalog", () => {
+    const input = {
+      id: "font-check",
+      name: "Font check",
+      category: "neon",
+      config: { ...defaultConfig, fontFamily: "Poppins", fontWeight: 900 },
+    };
+    const generated = buildEffect(input);
+    const result = validateGeneratedEffect(input, generated, {
+      fontCatalog: EDITOR_FONT_CATALOG,
+      strictFontCatalog: true,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.diagnostics).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: "FONT_WEIGHT_NOT_IN_CATALOG", path: "config.fontWeight" }),
+    ]));
+
+    const unsupported = { ...input, config: { ...input.config, fontFamily: "Fira Code", fontWeight: 700 } };
+    const unsupportedResult = validateGeneratedEffect(unsupported, buildEffect(unsupported), {
+      fontCatalog: EDITOR_FONT_CATALOG,
+      strictFontCatalog: true,
+    });
+    expect(unsupportedResult.diagnostics).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: "FONT_NOT_IN_CATALOG", path: "config.fontFamily" }),
+    ]));
   });
 
   it.skipIf(!apiCheckoutAvailable)("keeps generator category lists equal to the API whitelists", async () => {

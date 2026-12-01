@@ -34,13 +34,13 @@ function canvasHasPixels(canvas: CanvasLike): boolean {
   return false;
 }
 
-function requestedFontFamilies(input: GeneratedEffect | GeneratedTemplate): string[] {
-  if ("scene" in input) return [input.scene.text.fontFamily];
-  const families: string[] = [];
+function requestedFontFamilies(input: GeneratedEffect | GeneratedTemplate): { family: string; weight?: number }[] {
+  if ("scene" in input) return [{ family: input.scene.text.fontFamily, weight: typeof input.scene.text.fontWeight === "number" ? input.scene.text.fontWeight : undefined }];
+  const families: { family: string; weight?: number }[] = [];
   for (const node of input.artifact.document.nodes) {
     if (node.type !== "text") continue;
-    if (node.style.fontFamily) families.push(node.style.fontFamily);
-    for (const span of node.spans ?? []) if (span.fontFamily) families.push(span.fontFamily);
+    if (node.style.fontFamily) families.push({ family: node.style.fontFamily, weight: typeof node.style.fontWeight === "number" ? node.style.fontWeight : undefined });
+    for (const span of node.spans ?? []) if (span.fontFamily) families.push({ family: span.fontFamily, weight: typeof span.fontWeight === "number" ? span.fontWeight : typeof node.style.fontWeight === "number" ? node.style.fontWeight : undefined });
   }
   return families;
 }

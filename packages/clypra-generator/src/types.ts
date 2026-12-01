@@ -13,6 +13,11 @@ export interface GeneratorDiagnostic {
   path?: string;
 }
 
+export interface FontCatalogEntry {
+  family: string;
+  weights?: Iterable<number>;
+}
+
 export interface ValidationResult<T> {
   ok: boolean;
   value?: T;
@@ -46,8 +51,8 @@ export interface GeneratedTemplate {
 }
 
 export interface GeneratorValidationOptions {
-  /** If supplied, font names are checked against this catalog. */
-  fontCatalog?: Iterable<string>;
+  /** If supplied, font names and (when declared) weights are checked against this catalog. */
+  fontCatalog?: Iterable<string | FontCatalogEntry>;
   /** Unknown fonts are errors instead of warnings. */
   strictFontCatalog?: boolean;
   /** Permit the admin-only caption category for server-side generation. */

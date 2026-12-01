@@ -2,7 +2,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { createCanvas as nodeCreateCanvas } from "@napi-rs/canvas";
-import { buildEffect, buildTemplate, type EffectGenerationInput, type GeneratorDiagnostic, type GeneratorValidationOptions } from "./index.js";
+import { buildEffect, buildTemplate, type EffectGenerationInput, type FontCatalogEntry, type GeneratorDiagnostic, type GeneratorValidationOptions } from "./index.js";
 import { writeEffectBundle, writeTemplateBundle } from "./delivery.js";
 import { renderMotionFilmstrip, renderPreviewFrames } from "./preview.js";
 import { formatDiagnostics, validateGeneratedEffect, validateGeneratedTemplate } from "./validation.js";
@@ -94,12 +94,16 @@ function parseArgs(argv: string[]): ParsedArgs {
   return { command, inputPath, kind, fontCatalogPath, outDir, frames, force, json, allowAdminCategory, filmstrip };
 }
 
-function parseFontCatalog(value: unknown): string[] {
-  if (Array.isArray(value)) return value.filter((family): family is string => typeof family === "string" && family.trim().length > 0);
+function parseFontCatalog(value: unknown): FontCatalogEntry[] {
+  if (Array.isArray(value)) return value.filter((family): family is string => typeof family === "string" && family.trim().length > 0).map((family) => ({ family }));
   if (value && typeof value === "object" && Array.isArray((value as { families?: unknown }).families)) {
     return (value as { families: unknown[] }).families.flatMap((entry) => {
-      if (typeof entry === "string") return entry.trim() ? [entry] : [];
-      if (entry && typeof entry === "object" && typeof (entry as { family?: unknown }).family === "string") return [(entry as { family: string }).family];
+      if (typeof entry === "string") return entry.trim() ? [{ family: entry }] : [];
+      if (entry && typeof entry === "object" && typeof (entry as { family?: unknown }).family === "string") {
+        const typed = entry as { family: string; weights?: unknown };
+        const weights = Array.isArray(typed.weights) ? typed.weights.filter((weight): weight is number => typeof weight === "number" && Number.isFinite(weight)) : undefined;
+        return [{ family: typed.family, ...(weights ? { weights } : {}) }];
+      }
       return [];
     });
   }

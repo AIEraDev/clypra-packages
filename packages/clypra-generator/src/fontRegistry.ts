@@ -18,8 +18,6 @@ function moduleDirectory(): string | undefined {
 const bundledFontDirectory = moduleDirectory() ? resolve(moduleDirectory()!, "../fonts") : undefined;
 
 const bundledFonts = [
-  "FiraCode-Regular.ttf",
-  "FiraCode-Bold.ttf",
   "Inter-Regular.ttf",
   "Inter-Bold.ttf",
   "Montserrat-Regular.ttf",
@@ -29,17 +27,7 @@ const bundledFonts = [
   "Outfit-Bold.ttf",
   "Outfit-Black.ttf",
   "Poppins-Regular.ttf",
-  "Poppins-Bold.ttf",
-  "Poppins-Black.ttf",
 ] as const;
-
-// Some bundled files use a display-name family (for example, Poppins Black)
-// instead of the family name used by the artifact contract. Register those
-// files a second time under the canonical family so a requested numeric weight
-// does not silently fall back to the nearest face.
-const canonicalFamilyByFile: Partial<Record<(typeof bundledFonts)[number], string>> = {
-  "Poppins-Black.ttf": "Poppins",
-};
 
 const aliases: Record<string, string> = {
   "Inter Variable": "Inter",
@@ -67,8 +55,6 @@ export function registerPreviewFonts(fontDirectory?: string): string[] {
     const path = join(directory, file);
     if (!existsSync(path)) continue;
     if (GlobalFonts.registerFromPath(path)) registered.push(path);
-    const canonicalFamily = canonicalFamilyByFile[file];
-    if (canonicalFamily) GlobalFonts.registerFromPath(path, canonicalFamily);
   }
 
   for (const [alias, family] of Object.entries(aliases)) {
@@ -79,17 +65,31 @@ export function registerPreviewFonts(fontDirectory?: string): string[] {
   return registered;
 }
 
-export function previewFontDiagnostics(families: Iterable<string>): GeneratorDiagnostic[] {
+export interface PreviewFontRequest { family: string; weight?: number }
+
+export function previewFontDiagnostics(requests: Iterable<string | PreviewFontRequest>): GeneratorDiagnostic[] {
   registerPreviewFonts();
   const diagnostics: GeneratorDiagnostic[] = [];
-  for (const family of new Set(families)) {
-    if (GlobalFonts.has(family)) continue;
-    diagnostics.push({
-      severity: "error",
-      code: "PREVIEW_FONT_NOT_REGISTERED",
-      message: `Preview font family is not registered: ${family}. Add an approved font file or set CLYPRA_PREVIEW_FONT_DIR.`,
-      path: "fontFamily",
-    });
+  const seen = new Set<string>();
+  for (const request of requests) {
+    const family = typeof request === "string" ? request : request.family;
+    const key = family.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (!GlobalFonts.has(family)) {
+      diagnostics.push({
+        severity: "error",
+        code: "PREVIEW_FONT_NOT_REGISTERED",
+        message: `Preview font family is not registered: ${family}. Add an approved font file or set CLYPRA_PREVIEW_FONT_DIR.`,
+        path: "fontFamily",
+      });
+      continue;
+    }
+    // The editor ships variable faces, while the generator may use a static
+    // preview face. Exact weight availability is enforced by the strict
+    // editor catalog validator; preview loading only hard-fails on a missing
+    // family so a valid variable weight can still render with the nearest
+    // local preview face.
   }
   return diagnostics;
 }

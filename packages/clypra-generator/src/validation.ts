@@ -14,6 +14,7 @@ import type {
   GeneratedTemplate,
   GeneratorDiagnostic,
   GeneratorValidationOptions,
+  FontCatalogEntry,
   TemplateDraftArtifact,
   ValidationResult,
 } from "./types.js";
@@ -117,20 +118,47 @@ function nearestFont(font: string, catalog: string[]): string | undefined {
     .sort((left, right) => left.distance - right.distance || left.candidate.localeCompare(right.candidate))[0]?.candidate;
 }
 
+function normalizeFontCatalog(catalog: Iterable<string | FontCatalogEntry>): Map<string, { family: string; weights?: Set<number> }> {
+  const normalized = new Map<string, { family: string; weights?: Set<number> }>();
+  for (const entry of catalog) {
+    const family = typeof entry === "string" ? entry : entry?.family;
+    if (!family?.trim()) continue;
+    const weights = typeof entry === "string" || entry.weights === undefined
+      ? undefined
+      : new Set(Array.from(entry.weights).filter((weight) => Number.isFinite(weight)));
+    normalized.set(family.toLowerCase(), { family, weights });
+  }
+  return normalized;
+}
+
 function checkFonts(value: unknown, path: string, options: GeneratorValidationOptions, diagnostics: GeneratorDiagnostic[]): void {
   if (!options.fontCatalog || !isObject(value)) return;
-  const catalog = Array.from(options.fontCatalog, (font) => String(font)).filter(Boolean);
-  const fonts = new Set(catalog.map((font) => font.toLowerCase()));
+  const catalog = normalizeFontCatalog(options.fontCatalog);
+  const catalogNames = [...catalog.values()].map(({ family }) => family);
   for (const [key, child] of Object.entries(value)) {
     const childPath = path ? `${path}.${key}` : key;
-    if (key === "fontFamily" && typeof child === "string" && !fonts.has(child.toLowerCase())) {
+    if (key === "fontFamily" && typeof child === "string" && !catalog.has(child.toLowerCase())) {
       const diagnostic = options.strictFontCatalog ? error : warning;
-      const nearest = nearestFont(child, catalog);
+      const nearest = nearestFont(child, catalogNames);
       diagnostics.push(diagnostic(
         "FONT_NOT_IN_CATALOG",
         `Font is not present in the supplied catalog: ${child}${nearest ? `; nearest match: ${nearest}` : ""}`,
         childPath,
       ));
+    }
+    if (key === "fontWeight" && typeof child === "number") {
+      const family = typeof (value as Record<string, unknown>).fontFamily === "string"
+        ? (value as Record<string, unknown>).fontFamily as string
+        : undefined;
+      const entry = family ? catalog.get(family.toLowerCase()) : undefined;
+      if (family && entry?.weights && !entry.weights.has(child)) {
+        const diagnostic = options.strictFontCatalog ? error : warning;
+        diagnostics.push(diagnostic(
+          "FONT_WEIGHT_NOT_IN_CATALOG",
+          `Font weight ${child} is not available for ${family}; supported weights: ${[...entry.weights].join(", ")}`,
+          childPath,
+        ));
+      }
     }
     checkFonts(child, childPath, options, diagnostics);
   }
