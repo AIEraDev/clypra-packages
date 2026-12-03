@@ -1,5 +1,12 @@
 # @clypra-studio/generator
 
+## 0.1.2
+
+### Patch Changes
+
+- Updated dependencies
+  - @clypra-studio/engine@2.3.0
+
 ## 0.1.1
 
 ### Patch Changes

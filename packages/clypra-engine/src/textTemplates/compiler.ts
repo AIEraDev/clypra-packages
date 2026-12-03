@@ -1,4 +1,14 @@
-import { cubicBezier, evaluateAnimatable } from "../templates/keyframes.js";
+import {
+  ANIMATION_PROGRAM_VERSION,
+  evaluateAnimationProgram,
+  getAnimationPropertyDefault,
+} from "../animation/program.js";
+import type {
+  AnimationKeyframe,
+  AnimationProperty,
+  AnimationProgram,
+  AnimationTrack,
+} from "../animation/program.js";
 import { assertValidTextTemplateArtifact } from "./validator.js";
 import { canonicalTemplateHash } from "./normalize.js";
 import { assertCompatibleTextTemplateRenderer } from "./compatibility.js";
@@ -12,8 +22,10 @@ import type {
   TemplateRenderContext,
   TemplateTextNode,
   TemplateTextNodeStyle,
+  TemplateNodeAnimation,
   TextTemplateArtifact,
 } from "./contract.js";
+import type { AnimationPreset } from "../types.js";
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -170,118 +182,119 @@ function mapTime(time: number, artifact: TextTemplateArtifact, clipDuration?: nu
   return Math.max(0, Math.min(localTime, duration));
 }
 
-function easeBezier(t: number): number {
-  const clamped = Math.max(0, Math.min(1, t));
-  return cubicBezier(0.4, 0, 0.2, 1)(clamped);
+const ANIMATION_PROPERTIES = new Set<AnimationProperty>([
+  "x", "y", "z", "scale", "scaleX", "scaleY", "rotation", "rotateX", "rotateY",
+  "skewX", "opacity", "blur", "letterSpacing", "reveal", "color", "textColor",
+  "fontSize", "fontWeight", "width", "height",
+]);
+
+function isAnimationProperty(value: string): value is AnimationProperty {
+  return ANIMATION_PROPERTIES.has(value as AnimationProperty);
 }
 
-function applyAnimationPreset(
-  preset: string,
-  t: number,
-  direction: "in" | "out",
-): { opacity: number; x: number; y: number; scale: number; blur: number; typewriterProgress: number } {
-  const ease = easeBezier(t);
-  const clamped = Math.max(0, Math.min(1, t));
-  const p = direction === "in" ? ease : 1 - ease;
-  let opacity = 1;
-  let x = 0;
-  let y = 0;
-  let scale = 1;
-  let blur = 0;
-  let typewriterProgress = 1;
-
-  switch (preset) {
-    case "fade":
-      opacity = p;
-      break;
-    case "typewriter":
-      // Character reveals are authored as a linear count. Applying the
-      // positional ease curve here makes the reveal jump ahead of the
-      // timeline (and makes identical frame positions disagree with Studio's
-      // frame labels).
-      typewriterProgress = direction === "in" ? clamped : 1 - clamped;
-      break;
-    case "slide-up":
-      opacity = p;
-      y = (1 - p) * 40;
-      break;
-    case "slide-down":
-      opacity = p;
-      y = (p - 1) * 40;
-      break;
-    case "slide-left":
-      opacity = p;
-      x = (1 - p) * 40;
-      break;
-    case "slide-right":
-      opacity = p;
-      x = (p - 1) * 40;
-      break;
-    case "scale-in":
-      opacity = p;
-      scale = 0.8 + p * 0.2;
-      break;
-    case "scale-out":
-      opacity = p;
-      scale = 1.2 - (1 - p) * 0.2;
-      break;
-    case "blur-in":
-    case "blur-out":
-      opacity = p;
-      blur = (1 - p) * 15;
-      break;
-    case "3d-flip":
-      opacity = p;
-      scale = 0.6 + p * 0.4;
-      y = (1 - p) * 25;
-      break;
-    case "scale-pop":
-      opacity = p;
-      scale = p < 0.7 ? (p / 0.7) * 1.15 : 1.15 - ((p - 0.7) / 0.3) * 0.15;
-      break;
-    case "wave":
-      opacity = p;
-      y = Math.sin(p * Math.PI) * -15;
-      break;
-    case "track-in":
-      opacity = p;
-      blur = (1 - p) * 8;
-      break;
-    case "glitch":
-      opacity = p > 0.05 ? 1 : 0;
-      x = Math.sin(p * 25) * 6 * (1 - p);
-      break;
-    case "none":
-    default:
-      break;
+function animationTracks(animation: TemplateNodeAnimation | undefined): AnimationTrack[] {
+  const tracks: AnimationTrack[] = [];
+  for (const [property, entry] of Object.entries(animation?.propertyKeyframes ?? {})) {
+    if (!isAnimationProperty(property) || !entry || !Array.isArray(entry.keyframes)) continue;
+    const keyframes: AnimationKeyframe[] = entry.keyframes.flatMap((frame) => {
+      if (!frame || typeof frame !== "object") return [];
+      const candidate = frame as { time?: unknown; value?: unknown; easing?: AnimationKeyframe["easing"]; bezier?: AnimationKeyframe["bezier"]; spring?: AnimationKeyframe["spring"] };
+      if (typeof candidate.value !== "number" && typeof candidate.value !== "string") return [];
+      const time = Number(candidate.time);
+      if (!Number.isFinite(time)) return [];
+      return [{ time, value: candidate.value, easing: candidate.easing, bezier: candidate.bezier, spring: candidate.spring }];
+    });
+    if (keyframes.length) tracks.push({ property, keyframes });
   }
-  return { opacity, x, y, scale, blur, typewriterProgress };
+  return tracks;
+}
+
+function animationNumber(
+  properties: Partial<Record<AnimationProperty, number | string>>,
+  property: AnimationProperty,
+  fallback: number,
+): number {
+  const value = properties[property];
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function animationString(
+  properties: Partial<Record<AnimationProperty, number | string>>,
+  property: AnimationProperty,
+  fallback: string,
+): string {
+  const value = properties[property];
+  return typeof value === "string" && value ? value : fallback;
 }
 
 function computeNodeAnimationState(
-  animation: any,
+  animation: TemplateNodeAnimation | undefined,
   time: number,
   duration: number,
-): { opacity: number; x: number; y: number; scale: number; blur: number; typewriterProgress: number } {
-  if (!animation) return { opacity: 1, x: 0, y: 0, scale: 1, blur: 0, typewriterProgress: 1 };
-  const inEnd = Number(animation.inDuration ?? 0);
-  const outStart = duration - Number(animation.outDuration ?? 0);
-
-  if (time < inEnd && inEnd > 0) {
-    const t = time / inEnd;
-    return applyAnimationPreset(animation.in || "fade", t, "in");
-  } else if (time > outStart && Number(animation.outDuration ?? 0) > 0) {
-    const t = (time - outStart) / Number(animation.outDuration ?? 0);
-    return applyAnimationPreset(animation.out || "fade", t, "out");
-  }
-
-  return { opacity: 1, x: 0, y: 0, scale: 1, blur: 0, typewriterProgress: 1 };
-}
-
-function evaluateNodeProperty<T>(node: TemplateNode, property: string, fallback: T, time: number, duration: number): T {
-  const frames = (node.animation as any)?.propertyKeyframes?.[property];
-  if (!frames?.keyframes?.length) return fallback;
-  return evaluateAnimatable(frames, time, duration) as T;
+): {
+  phase: ReturnType<typeof evaluateAnimationProgram>["phase"];
+  phaseProgress: number;
+  opacity: number;
+  x: number;
+  y: number;
+  scale: number;
+  scaleX: number;
+  scaleY: number;
+  rotation: number;
+  rotateX: number;
+  rotateY: number;
+  skewX: number;
+  blur: number;
+  letterSpacing: number;
+  typewriterProgress: number;
+  fontSize?: number;
+  fontWeight?: number | string;
+  textColor?: string;
+  width?: number;
+  height?: number;
+  hasXTrack: boolean;
+  hasYTrack: boolean;
+  hasWidthTrack: boolean;
+  hasHeightTrack: boolean;
+  hasLetterSpacingTrack: boolean;
+} {
+  const tracks = animationTracks(animation);
+  const program: AnimationProgram = {
+    version: ANIMATION_PROGRAM_VERSION,
+    duration,
+    intro: animation ? { duration: Math.max(0, Number(animation.inDuration) || 0), preset: animation.in as AnimationPreset } : undefined,
+    outro: animation ? { duration: Math.max(0, Number(animation.outDuration) || 0), preset: animation.out as AnimationPreset } : undefined,
+    tracks,
+  };
+  const evaluated = evaluateAnimationProgram(program, time);
+  const properties = evaluated.properties;
+  return {
+    phase: evaluated.phase,
+    phaseProgress: evaluated.phaseProgress,
+    opacity: animationNumber(properties, "opacity", finite(getAnimationPropertyDefault("opacity"), 1)),
+    x: animationNumber(properties, "x", finite(getAnimationPropertyDefault("x"), 0)),
+    y: animationNumber(properties, "y", finite(getAnimationPropertyDefault("y"), 0)),
+    scale: animationNumber(properties, "scale", finite(getAnimationPropertyDefault("scale"), 1)),
+    scaleX: animationNumber(properties, "scaleX", finite(getAnimationPropertyDefault("scaleX"), 1)),
+    scaleY: animationNumber(properties, "scaleY", finite(getAnimationPropertyDefault("scaleY"), 1)),
+    rotation: animationNumber(properties, "rotation", 0),
+    rotateX: animationNumber(properties, "rotateX", 0),
+    rotateY: animationNumber(properties, "rotateY", 0),
+    skewX: animationNumber(properties, "skewX", 0),
+    blur: animationNumber(properties, "blur", 0),
+    letterSpacing: animationNumber(properties, "letterSpacing", 0),
+    typewriterProgress: animationNumber(properties, "reveal", 1),
+    fontSize: typeof properties.fontSize === "number" ? properties.fontSize : undefined,
+    fontWeight: typeof properties.fontWeight === "number" || typeof properties.fontWeight === "string" ? properties.fontWeight : undefined,
+    textColor: animationString(properties, "textColor", ""),
+    width: typeof properties.width === "number" ? properties.width : undefined,
+    height: typeof properties.height === "number" ? properties.height : undefined,
+    hasXTrack: tracks.some((track) => track.property === "x"),
+    hasYTrack: tracks.some((track) => track.property === "y"),
+    hasWidthTrack: tracks.some((track) => track.property === "width"),
+    hasHeightTrack: tracks.some((track) => track.property === "height"),
+    hasLetterSpacingTrack: tracks.some((track) => track.property === "letterSpacing"),
+  };
 }
 
 export function compileTextTemplate(
@@ -430,11 +443,25 @@ export function compileTextTemplate(
       ? undefined
       : Array.from(fullText).slice(0, Math.floor(fullText.length * animState.typewriterProgress)).join("");
     const flexPos = flexPositions.get(node.id);
-    const baseX = flexPos?.x ?? evaluateNodeProperty(node, "x", Number(node.x), time, artifact.timing.duration);
-    const baseY = flexPos?.y ?? evaluateNodeProperty(node, "y", Number(node.y), time, artifact.timing.duration);
+    const baseX = flexPos?.x ?? (animState.hasXTrack ? animState.x : Number(node.x));
+    const baseY = flexPos?.y ?? (animState.hasYTrack ? animState.y : Number(node.y));
     const measuredSize = node.type === "text" ? measureTextNode(node, context.runtime) : undefined;
-    const resolvedWidth = flexPos?.width ?? (node.width === "auto" ? measuredSize?.width ?? 1 : evaluateNodeProperty(node, "width", Number(node.width), time, artifact.timing.duration));
-    const resolvedHeight = flexPos?.height ?? (node.height === "auto" ? measuredSize?.height ?? 1 : evaluateNodeProperty(node, "height", Number(node.height), time, artifact.timing.duration));
+    const resolvedWidth = flexPos?.width ?? (node.width === "auto"
+      ? measuredSize?.width ?? 1
+      : animState.hasWidthTrack ? animState.width ?? Number(node.width) : Number(node.width));
+    const resolvedHeight = flexPos?.height ?? (node.height === "auto"
+      ? measuredSize?.height ?? 1
+      : animState.hasHeightTrack ? animState.height ?? Number(node.height) : Number(node.height));
+
+    const style = node.type === "text"
+      ? {
+          ...node.style,
+          ...(animState.fontSize !== undefined ? { fontSize: animState.fontSize } : {}),
+          ...(animState.fontWeight !== undefined ? { fontWeight: animState.fontWeight } : {}),
+          ...(animState.textColor ? { textColor: animState.textColor } : {}),
+          ...(animState.hasLetterSpacingTrack ? { letterSpacing: animState.letterSpacing } : {}),
+        }
+      : (node as { style?: Record<string, unknown> }).style;
 
     // Style-specific opacity is composed by the renderer for shapes, media,
     // containers, and text panels. Keep only the container's node opacity in
@@ -446,26 +473,32 @@ export function compileTextTemplate(
       id: node.id,
       type: node.type,
       parentId: node.parentId,
-      x: baseX + animState.x,
-      y: baseY + animState.y,
-      width: resolvedWidth * animState.scale,
-      height: resolvedHeight * animState.scale,
-      rotation: 0,
+      x: baseX + (animState.hasXTrack ? 0 : animState.x),
+      y: baseY + (animState.hasYTrack ? 0 : animState.y),
+      width: resolvedWidth * animState.scale * animState.scaleX,
+      height: resolvedHeight * animState.scale * animState.scaleY,
+      rotation: animState.rotation,
+      rotateX: animState.rotateX,
+      rotateY: animState.rotateY,
+      skewX: animState.skewX,
+      blur: animState.blur,
       opacity: node.visible === false ? 0 : animState.opacity * baseOpacity,
       visible: node.visible !== false && animState.opacity > 0,
       text: visibleText,
       assetId: node.type === "media" ? node.assetId : undefined,
       mediaUrl: node.type === "media" ? node.src : undefined,
-      style: (node as any).style as Record<string, unknown>,
+      style,
       content: node.type === "text"
         ? {
             text: node.text,
             backgroundPanel: (node as any).backgroundPanel,
             splitAnimator: (node as any).splitAnimator,
             typewriterProgress: animState.typewriterProgress,
-            splitProgress: Number(node.animation?.inDuration ?? 0) > 0
-              ? Math.max(0, Math.min(1, time / Number(node.animation?.inDuration)))
-              : 1,
+            splitProgress: animState.phase === "in"
+              ? animState.phaseProgress
+              : animState.phase === "out"
+                ? 1 - animState.phaseProgress
+                : 1,
           }
         : undefined,
     };

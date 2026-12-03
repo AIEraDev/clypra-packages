@@ -1,3 +1,9 @@
+## 2.3.0
+
+### Minor Changes
+
+- Unify advanced animation evaluation across text effects, text templates, and word-timed captions, including deterministic lifecycle animation, style keyframes, and shared worker/export timing.
+
 ## 2.2.0
 
 ### Minor Changes

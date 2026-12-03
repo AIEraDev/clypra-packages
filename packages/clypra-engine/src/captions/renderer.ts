@@ -14,6 +14,25 @@ import type {
   CaptionPresetDefinition,
 } from "./types.js";
 import { CaptionEngine } from "./engine.js";
+import { evaluateAnimationProgram } from "../animation/program.js";
+import type { AnimationPreset } from "../types.js";
+
+function clamp01(value: number): number {
+  return Math.max(0, Math.min(1, value));
+}
+
+function finite(value: unknown, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function activeWordPreset(value: CaptionPresetDefinition["activeWordAnim"]): AnimationPreset | undefined {
+  switch (value) {
+    case "pop": return "scale-pop";
+    case "bounce": return "wave";
+    case "glow": return "blur-in";
+    default: return undefined;
+  }
+}
 
 export function renderCaptionToCanvas(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
@@ -54,6 +73,54 @@ export function renderCaptionToCanvas(
   ctx.font = fontStr;
   ctx.textBaseline = "alphabetic";
 
+  const hasPlaybackTime = typeof options.timeMs === "number" && Number.isFinite(options.timeMs);
+  const animationProfile = preset.animation;
+  const cueDurationMs = Math.max(1, cue.endMs - cue.startMs);
+  const cueAnimation = hasPlaybackTime && animationProfile
+    ? evaluateAnimationProgram({
+        version: 1,
+        duration: cueDurationMs / 1000,
+        intro: animationProfile.entry
+          ? { duration: Math.max(0, finite(animationProfile.entryDurationMs, 180)) / 1000, preset: animationProfile.entry }
+          : undefined,
+        outro: animationProfile.exit
+          ? { duration: Math.max(0, finite(animationProfile.exitDurationMs, 180)) / 1000, preset: animationProfile.exit }
+          : undefined,
+        loop: animationProfile.loop
+          ? {
+              start: Math.max(0, finite(animationProfile.entryDurationMs, 180)) / 1000,
+              end: Math.max(0.001, cueDurationMs / 1000 - Math.max(0, finite(animationProfile.exitDurationMs, 180)) / 1000),
+              mode: animationProfile.loopMode ?? "repeat",
+              preset: animationProfile.loop,
+            }
+          : undefined,
+      }, (options.timeMs! - cue.startMs) / 1000)
+    : undefined;
+  const cueOpacity = cueAnimation && typeof cueAnimation.properties.opacity === "number"
+    ? clamp01(cueAnimation.properties.opacity)
+    : 1;
+  const cueX = cueAnimation && typeof cueAnimation.properties.x === "number" ? cueAnimation.properties.x * scale : 0;
+  const cueY = cueAnimation && typeof cueAnimation.properties.y === "number" ? cueAnimation.properties.y * scale : 0;
+  const cueScale = cueAnimation && typeof cueAnimation.properties.scale === "number" ? cueAnimation.properties.scale : 1;
+  const cueRotateY = cueAnimation && typeof cueAnimation.properties.rotateY === "number" ? cueAnimation.properties.rotateY : 0;
+  const cueBlur = cueAnimation && typeof cueAnimation.properties.blur === "number" ? cueAnimation.properties.blur * scale : 0;
+  const cueRotation = cueAnimation && typeof cueAnimation.properties.rotation === "number" ? cueAnimation.properties.rotation : 0;
+  const cueSkewX = cueAnimation && typeof cueAnimation.properties.skewX === "number" ? cueAnimation.properties.skewX : 0;
+  const shouldTransformCue = cueAnimation !== undefined;
+  if (shouldTransformCue) {
+    const centerX = canvasWidth / 2;
+    const centerY = canvasHeight * positionYRatio;
+    const rotateYScale = Math.max(0.05, Math.abs(Math.cos((cueRotateY * Math.PI) / 180)));
+    ctx.save();
+    ctx.globalAlpha *= cueOpacity;
+    ctx.translate(centerX + cueX, centerY + cueY);
+    ctx.rotate((cueRotation * Math.PI) / 180);
+    if (cueSkewX !== 0) ctx.transform(1, 0, Math.tan((cueSkewX * Math.PI) / 180), 1, 0, 0);
+    ctx.scale(cueScale * rotateYScale, cueScale);
+    if (cueBlur > 0) ctx.filter = `blur(${cueBlur}px)`;
+    ctx.translate(-centerX, -centerY);
+  }
+
   // 2. Render background box/pill if enabled
   if (preset.backgroundEnabled && preset.backgroundColor) {
     ctx.save();
@@ -80,6 +147,14 @@ export function renderCaptionToCanvas(
   }
 
   // 3. Render words
+  const activePreset = activeWordPreset(preset.activeWordAnim);
+  const activeWordAnimation = hasPlaybackTime && activePreset && activeWordIndex >= 0
+    ? evaluateAnimationProgram({
+        version: 1,
+        duration: Math.max(0.001, (cue.words[activeWordIndex]?.endMs ?? cue.startMs) - (cue.words[activeWordIndex]?.startMs ?? cue.startMs)) / 1000,
+        intro: { duration: 0.22, preset: activePreset },
+      }, ((options.timeMs! - (cue.words[activeWordIndex]?.startMs ?? options.timeMs!)) / 1000))
+    : undefined;
   for (const box of layout.wordBoxes) {
     ctx.save();
 
@@ -110,18 +185,27 @@ export function renderCaptionToCanvas(
     }
 
     // Apply active-word scale animation (centered on word)
-    if (isActive && preset.activeScale && preset.activeScale !== 1.0) {
+    if (isActive && (preset.activeScale && preset.activeScale !== 1.0 || activeWordAnimation)) {
       const centerX = box.x + box.width / 2;
       const centerY = box.y + box.height / 2;
       ctx.translate(centerX, centerY);
-      ctx.scale(preset.activeScale, preset.activeScale);
+      const wordScale = activeWordAnimation && typeof activeWordAnimation.properties.scale === "number"
+        ? activeWordAnimation.properties.scale
+        : 1;
+      const wordX = activeWordAnimation && typeof activeWordAnimation.properties.x === "number" ? activeWordAnimation.properties.x * scale : 0;
+      const wordY = activeWordAnimation && typeof activeWordAnimation.properties.y === "number" ? activeWordAnimation.properties.y * scale : 0;
+      const wordRotation = activeWordAnimation && typeof activeWordAnimation.properties.rotation === "number" ? activeWordAnimation.properties.rotation : 0;
+      ctx.translate(wordX, wordY);
+      ctx.rotate((wordRotation * Math.PI) / 180);
+      ctx.scale((preset.activeScale ?? 1) * wordScale, (preset.activeScale ?? 1) * wordScale);
       ctx.translate(-centerX, -centerY);
     }
 
     // Configure glow if active and enabled
     if (isActive && preset.glowEnabled && preset.glowColor) {
       ctx.shadowColor = preset.glowColor;
-      ctx.shadowBlur = (preset.glowBlur ?? 16) * scale;
+      const animationBlur = activeWordAnimation && typeof activeWordAnimation.properties.blur === "number" ? activeWordAnimation.properties.blur * scale : 0;
+      ctx.shadowBlur = (preset.glowBlur ?? 16) * scale + animationBlur;
       ctx.shadowOffsetX = 0;
       ctx.shadowOffsetY = 0;
     } else if (preset.shadowEnabled && preset.shadowColor) {
@@ -148,16 +232,18 @@ export function renderCaptionToCanvas(
     // Configure fill
     if (isActive) {
       ctx.fillStyle = preset.activeColor;
-      ctx.globalAlpha = 1.0;
+      ctx.globalAlpha *= 1.0;
     } else {
       ctx.fillStyle = preset.inactiveColor;
-      ctx.globalAlpha = preset.inactiveOpacity;
+      ctx.globalAlpha *= preset.inactiveOpacity;
     }
 
     ctx.fillText(displayText, box.x, box.baselineY);
 
     ctx.restore();
   }
+
+  if (shouldTransformCue) ctx.restore();
 
   return layout;
 }

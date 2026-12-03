@@ -150,7 +150,11 @@ export const FontSchema = z.object({
 
 // ── Animation Schema ────────────────────────────────────────────────────────
 export const AnimationSchema = z.object({
-  type: z.enum(["none", "typewriter", "wave", "fade", "glitch"]),
+  type: z.enum([
+    "none", "fade", "slide-up", "slide-down", "slide-left", "slide-right",
+    "scale-in", "scale-out", "blur-in", "blur-out", "typewriter", "3d-flip",
+    "scale-pop", "track-in", "wave", "glitch",
+  ]),
   speed: z.number().positive().optional(),
   amplitude: z.number().optional(),
   frequency: z.number().positive().optional(),

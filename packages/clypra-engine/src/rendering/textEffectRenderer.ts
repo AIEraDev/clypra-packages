@@ -1,6 +1,9 @@
 import { evaluateConfig, evaluateScene } from "../engine/evaluate.js";
-import { textEffectConfigToScene } from "../engine/migrate.js";
+import { sceneToConfig, textEffectConfigToScene } from "../engine/migrate.js";
 import { CANONICAL_RENDERER_VERSION } from "../contracts.js";
+import { createCanvas, releaseCanvas } from "../platform.js";
+import { evaluateAnimationProgram } from "../animation/program.js";
+import type { AnimationPreset } from "../types.js";
 import type { TextEffectConfig } from "../types.js";
 import type { TextEffectRenderInput, CanonicalRenderResult } from "./types.js";
 
@@ -34,8 +37,69 @@ export function renderTextEffectToCanvas(ctx: CanvasLike, input: TextEffectRende
       usedDependencies: [],
     };
   }
-  if (isConfig(source)) evaluateConfig(source, input.context.time, ctx);
-  else evaluateScene(scene, input.context.time, ctx);
+  const baseConfig = isConfig(source) ? source : sceneToConfig(scene);
+  const animation = baseConfig.animation;
+  const animationDuration = Math.max(
+    0.001,
+    input.context.clipDuration ?? baseConfig.clipDuration ?? scene.timeline.duration,
+  );
+
+  if (!animation || animation.type === "none") {
+    if (isConfig(source)) evaluateConfig(source, input.context.time, ctx);
+    else evaluateScene(scene, input.context.time, ctx);
+  } else {
+    const state = evaluateAnimationProgram({
+      version: 1,
+      duration: animationDuration,
+      intro: { duration: animationDuration, preset: animation.type as AnimationPreset },
+    }, input.context.time);
+    const reveal = typeof state.properties.reveal === "number" ? Math.max(0, Math.min(1, state.properties.reveal)) : 1;
+    const visibleText = animation.type === "typewriter"
+      ? Array.from(baseConfig.text).slice(0, Math.floor(Array.from(baseConfig.text).length * reveal)).join("")
+      : baseConfig.text;
+    const renderScene = visibleText === scene.text.content
+      ? scene
+      : { ...scene, text: { ...scene.text, content: visibleText } };
+    const width = Math.max(1, scene.canvas.width);
+    const height = Math.max(1, scene.canvas.height);
+    const buffer = createCanvas(width, height);
+    const bufferContext = buffer.getContext("2d") as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+    if (!bufferContext) {
+      releaseCanvas(buffer);
+      return {
+        capability: "text-effect",
+        rendererVersion: CANONICAL_RENDERER_VERSION,
+        diagnostics: [{ level: "error", code: "effect-animation-context-unavailable", message: "Unable to allocate the animation render surface.", capability: "text-effect" }],
+        usedDependencies: [],
+      };
+    }
+    try {
+      evaluateScene(renderScene, input.context.time, bufferContext);
+      const numberProperty = (key: "x" | "y" | "scale" | "rotateY" | "rotation" | "skewX" | "blur", fallback: number) => {
+        const value = state.properties[key];
+        return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+      };
+      const x = numberProperty("x", 0);
+      const y = numberProperty("y", 0);
+      const scale = numberProperty("scale", 1);
+      const rotateYScale = Math.max(0.05, Math.abs(Math.cos((numberProperty("rotateY", 0) * Math.PI) / 180)));
+      const rotate = (numberProperty("rotation", 0) * Math.PI) / 180;
+      const centerX = width / 2;
+      const centerY = height / 2;
+      ctx.clearRect(0, 0, width, height);
+      ctx.save();
+      ctx.globalAlpha *= Math.max(0, Math.min(1, typeof state.properties.opacity === "number" ? state.properties.opacity : 1));
+      ctx.translate(centerX + x, centerY + y);
+      ctx.rotate(rotate);
+      ctx.transform(1, 0, Math.tan((numberProperty("skewX", 0) * Math.PI) / 180), 1, 0, 0);
+      ctx.scale(scale * rotateYScale, scale);
+      if (numberProperty("blur", 0) > 0) ctx.filter = `blur(${numberProperty("blur", 0)}px)`;
+      ctx.drawImage(buffer as unknown as CanvasImageSource, -centerX, -centerY);
+      ctx.restore();
+    } finally {
+      releaseCanvas(buffer);
+    }
+  }
   return {
     capability: "text-effect",
     revisionId: source?.revisionId,

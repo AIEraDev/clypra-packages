@@ -127,6 +127,14 @@ export interface TextEffectConfig {
   autoFitText?: boolean;
   /** Wrap long lines to composition safe width */
   wrapText?: boolean;
+  /** Optional deterministic entrance animation for canonical rendering. */
+  animation?: {
+    type: AnimationPreset;
+    speed?: number;
+    amplitude?: number;
+    frequency?: number;
+  };
+  clipDuration?: number;
 
 }
 
@@ -312,7 +320,7 @@ export interface EffectFullDefinition extends EffectIndexItem {
   panel?: EffectPanel; // Effect definition property
   glitch?: any; // TODO: Define proper type when glitch effects are implemented
   animation?: {
-    type: "none" | "typewriter" | "wave" | "fade" | "glitch";
+    type: AnimationPreset;
     speed?: number;
     amplitude?: number;
     frequency?: number;

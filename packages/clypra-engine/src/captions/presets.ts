@@ -37,6 +37,7 @@ export const CAPTION_PRESET_CLASSIC_SUBTITLE: CaptionPresetDefinition = {
   shadowOffsetX: 0,
   shadowOffsetY: 2,
   backgroundEnabled: false,
+  animation: { entry: "fade", entryDurationMs: 160, exit: "fade", exitDurationMs: 140 },
 };
 
 export const CAPTION_PRESET_KARAOKE_POP: CaptionPresetDefinition = {
@@ -65,6 +66,7 @@ export const CAPTION_PRESET_KARAOKE_POP: CaptionPresetDefinition = {
   shadowOffsetX: 0,
   shadowOffsetY: 3,
   backgroundEnabled: false,
+  animation: { entry: "scale-pop", entryDurationMs: 220, exit: "fade", exitDurationMs: 160 },
 };
 
 export const CAPTION_PRESET_BOLD_PUNCH: CaptionPresetDefinition = {
@@ -93,6 +95,7 @@ export const CAPTION_PRESET_BOLD_PUNCH: CaptionPresetDefinition = {
   shadowOffsetX: 3,
   shadowOffsetY: 4,
   backgroundEnabled: false,
+  animation: { entry: "slide-up", entryDurationMs: 220, exit: "fade", exitDurationMs: 160 },
 };
 
 export const CAPTION_PRESET_CLEAN_MINIMAL: CaptionPresetDefinition = {
@@ -118,6 +121,7 @@ export const CAPTION_PRESET_CLEAN_MINIMAL: CaptionPresetDefinition = {
   backgroundPaddingX: 20,
   backgroundPaddingY: 10,
   backgroundBorderRadius: 14,
+  animation: { entry: "slide-up", entryDurationMs: 180, exit: "fade", exitDurationMs: 140 },
 };
 
 export const CAPTION_PRESET_CINEMATIC_GOLD: CaptionPresetDefinition = {
@@ -145,6 +149,7 @@ export const CAPTION_PRESET_CINEMATIC_GOLD: CaptionPresetDefinition = {
   shadowOffsetX: 0,
   shadowOffsetY: 2,
   backgroundEnabled: false,
+  animation: { entry: "fade", entryDurationMs: 260, exit: "fade", exitDurationMs: 220 },
 };
 
 export const CAPTION_PRESET_NEON_GLOW: CaptionPresetDefinition = {
@@ -176,6 +181,7 @@ export const CAPTION_PRESET_NEON_GLOW: CaptionPresetDefinition = {
   shadowOffsetX: 0,
   shadowOffsetY: 2,
   backgroundEnabled: false,
+  animation: { entry: "scale-pop", entryDurationMs: 240, exit: "fade", exitDurationMs: 160 },
 };
 
 export const BUILT_IN_CAPTION_PRESETS: Record<CaptionPresetId, CaptionPresetDefinition> = {

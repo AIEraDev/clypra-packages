@@ -367,6 +367,8 @@ describe("Clypra generator", () => {
             hold: "full",
             propertyKeyframes: {
               x: { keyframes: [{ time: 0.2, value: 80 }, { time: 0.8, value: 96, easing: "ease-out" }] },
+              fontSize: { keyframes: [{ time: 0, value: 56 }, { time: 1, value: 64 }] },
+              rotation: { keyframes: [{ time: 0, value: -2 }, { time: 1, value: 2 }] },
             },
           },
         },

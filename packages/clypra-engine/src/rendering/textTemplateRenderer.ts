@@ -286,7 +286,9 @@ function drawSplitTextLayer(
     if (item.blur > 0) ctx.filter = `blur(${item.blur}px)`;
     ctx.translate(cursorX + item.x, cursorY + item.y);
     ctx.rotate((item.rotation * Math.PI) / 180);
-    ctx.scale(item.scaleX, item.scaleY);
+    const rotateYScale = Math.max(0.05, Math.abs(Math.cos((item.rotateY * Math.PI) / 180)));
+    const rotateXScale = Math.max(0.05, Math.abs(Math.cos((item.rotateX * Math.PI) / 180)));
+    ctx.scale(item.scaleX * rotateYScale, item.scaleY * rotateXScale);
     ctx.fillText(item.unit.text, 0, 0);
     ctx.restore();
     cursorX += advance + item.letterSpacingOffset;
@@ -314,6 +316,18 @@ function drawLayer(ctx: CanvasLike, layer: CompiledTemplateRenderLayer): void {
   if (!layer.visible || layer.opacity <= 0) return;
   ctx.save();
   ctx.globalAlpha *= Math.max(0, Math.min(1, layer.opacity));
+  const centerX = layer.x + layer.width / 2;
+  const centerY = layer.y + layer.height / 2;
+  const rotateYScale = Math.max(0.05, Math.abs(Math.cos((finite(layer.rotateY, 0) * Math.PI) / 180)));
+  const rotateXScale = Math.max(0.05, Math.abs(Math.cos((finite(layer.rotateX, 0) * Math.PI) / 180)));
+  ctx.translate(centerX, centerY);
+  ctx.rotate((finite(layer.rotation, 0) * Math.PI) / 180);
+  if (finite(layer.skewX, 0) !== 0) {
+    ctx.transform(1, 0, Math.tan((finite(layer.skewX, 0) * Math.PI) / 180), 1, 0, 0);
+  }
+  ctx.scale(rotateYScale, rotateXScale);
+  ctx.translate(-centerX, -centerY);
+  if (finite(layer.blur, 0) > 0) ctx.filter = `blur(${finite(layer.blur, 0)}px)`;
   if (layer.type === "shape") {
     const style = (layer.style ?? {}) as Record<string, unknown>;
     ctx.beginPath();

@@ -410,6 +410,10 @@ export interface CompiledTemplateRenderLayer {
   width: number;
   height: number;
   rotation: number;
+  rotateX?: number;
+  rotateY?: number;
+  skewX?: number;
+  blur?: number;
   opacity: number;
   visible: boolean;
   text?: string;

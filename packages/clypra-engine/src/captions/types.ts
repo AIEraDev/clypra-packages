@@ -1,3 +1,5 @@
+import type { AnimationPreset } from "../types.js";
+
 /**
  * Caption Engine Types
  *
@@ -82,6 +84,16 @@ export interface CaptionPresetDefinition {
   glowEnabled?: boolean;
   glowColor?: string;
   glowBlur?: number;
+
+  /** Optional cue lifecycle animation shared by preview, worker, and export. */
+  animation?: {
+    entry?: AnimationPreset;
+    entryDurationMs?: number;
+    exit?: AnimationPreset;
+    exitDurationMs?: number;
+    loop?: AnimationPreset;
+    loopMode?: "repeat" | "ping-pong";
+  };
 }
 
 export interface CaptionBounds {
@@ -120,6 +132,8 @@ export interface CaptionRenderOptions {
   canvasHeight: number;
   scale?: number;
   positionYRatio?: number;
+  /** Absolute playback time used for cue and active-word animation. */
+  timeMs?: number;
 }
 
 export interface CaptionRenderResult {

@@ -36,7 +36,8 @@ const SAFE_TEMPLATE_ID = /^[a-z0-9][a-z0-9._-]{1,127}$/;
 const SAFE_EFFECT_ID = /^[a-z0-9-]+$/;
 const SAFE_ANIMATION_PRESETS = new Set([
   "none", "fade", "slide-up", "slide-down", "slide-left", "slide-right",
-  "scale-in", "scale-out", "blur-in", "blur-out", "typewriter",
+  "scale-in", "scale-out", "blur-in", "blur-out", "typewriter", "3d-flip",
+  "scale-pop", "track-in", "wave", "glitch",
 ]);
 const UNSAFE_PATH_PARTS = new Set(["__proto__", "constructor", "prototype"]);
 const CSS_NAMED_COLORS = new Set("aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen transparent currentcolor none".split(" "));
@@ -340,14 +341,22 @@ function validateTemplateAnimation(node: TemplateNode, path: string, diagnostics
 
   const propertyKeyframes = animation?.propertyKeyframes;
   if (propertyKeyframes && typeof propertyKeyframes === "object") {
-    const supported = new Set(["x", "y", "width", "height"]);
+    const supported = new Set([
+      "x", "y", "z", "width", "height", "scale", "scaleX", "scaleY", "rotation",
+      "rotateX", "rotateY", "skewX", "opacity", "blur", "letterSpacing", "reveal",
+      "color", "textColor", "fontSize", "fontWeight",
+    ]);
+    const stringProperties = new Set(["color", "textColor"]);
     for (const [property, value] of Object.entries(propertyKeyframes)) {
-      if (!supported.has(property)) diagnostics.push(error("PROPERTY_KEYFRAME_PATH", `Engine 2.0.0 renders propertyKeyframes only for x, y, width, and height: ${property}`, `${path}.animation.propertyKeyframes.${property}`));
+      if (!supported.has(property)) diagnostics.push(error("PROPERTY_KEYFRAME_PATH", `Unsupported propertyKeyframes path: ${property}`, `${path}.animation.propertyKeyframes.${property}`));
       const keyframes = (value as any)?.keyframes;
       if (!Array.isArray(keyframes) || keyframes.length === 0) diagnostics.push(error("PROPERTY_KEYFRAME_EMPTY", "propertyKeyframes entries require a non-empty keyframes array", `${path}.animation.propertyKeyframes.${property}`));
       keyframes?.forEach((keyframe: any, index: number) => {
         if (!Number.isFinite(keyframe?.time) || keyframe.time < 0) diagnostics.push(error("PROPERTY_KEYFRAME_TIME", "Keyframe time must be a finite non-negative number", `${path}.animation.propertyKeyframes.${property}.keyframes[${index}].time`));
-        if (!Number.isFinite(keyframe?.value)) diagnostics.push(error("PROPERTY_KEYFRAME_VALUE", "Geometry keyframe value must be finite", `${path}.animation.propertyKeyframes.${property}.keyframes[${index}].value`));
+        const validValue = stringProperties.has(property)
+          ? typeof keyframe?.value === "string" && keyframe.value.length > 0
+          : Number.isFinite(keyframe?.value);
+        if (!validValue) diagnostics.push(error("PROPERTY_KEYFRAME_VALUE", `${stringProperties.has(property) ? "Color" : "Numeric"} keyframe value is invalid`, `${path}.animation.propertyKeyframes.${property}.keyframes[${index}].value`));
       });
     }
   }

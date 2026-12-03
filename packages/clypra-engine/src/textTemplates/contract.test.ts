@@ -316,6 +316,55 @@ describe("canonical text templates", () => {
     expect(layer?.height).not.toBe(100);
   });
 
+  it("evaluates advanced animation presets and style tracks through one program", () => {
+    const artifact = normalizeTextTemplateArtifact({
+      id: "advanced-animation",
+      label: "Advanced Animation",
+      duration: 2,
+      nodes: [{
+        id: "headline",
+        type: "text",
+        x: 100,
+        y: 200,
+        width: 500,
+        height: 100,
+        text: "Animated headline",
+        style: { fontFamily: "Inter", fontSize: 48, fontWeight: 700, textColor: "#fff" },
+        animation: {
+          in: "3d-flip",
+          out: "fade",
+          inDuration: 1,
+          outDuration: 1,
+          hold: "full",
+          propertyKeyframes: {
+            fontSize: { keyframes: [{ time: 0, value: 48 }, { time: 1, value: 72 }] },
+            rotation: { keyframes: [{ time: 0, value: 0 }, { time: 1, value: 20 }] },
+          },
+        },
+        splitAnimator: {
+          splitBy: "character",
+          direction: "start-to-end",
+          delayPerUnit: 0.05,
+          overlap: 0.2,
+          initialTransform: { y: 20, rotateY: 70, opacity: 0 },
+        },
+      }],
+    });
+
+    const intro = compileTextTemplate(artifact, { target: "editor", time: 0.5 });
+    const introLayer = intro.layers[0];
+    expect(introLayer?.rotateY).toBeCloseTo(-45);
+    expect(introLayer?.opacity).toBeCloseTo(0.5);
+    expect(introLayer?.style).toMatchObject({ fontSize: 60 });
+    expect(introLayer?.rotation).toBeCloseTo(10);
+    expect(introLayer?.content).toMatchObject({ splitProgress: 0.5 });
+
+    const outro = compileTextTemplate(artifact, { target: "editor", time: 1.5 });
+    const outroLayer = outro.layers[0];
+    expect(outroLayer?.opacity).toBeCloseTo(0.5);
+    expect(outroLayer?.content).toMatchObject({ splitProgress: 0.5 });
+  });
+
   it("resolves control values canonically from customization and fallbackText", () => {
     const artifact = normalizeTextTemplateArtifact({
       id: "cust-test",

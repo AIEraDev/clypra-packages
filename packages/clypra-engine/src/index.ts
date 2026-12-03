@@ -16,6 +16,7 @@ export * from "./engine/schema.js";
 export * from "./engine/migrate.js";
 export * from "./engine/evaluate.js";
 export * from "./engine/animation.js";
+export * from "./animation/program.js";
 export * from "./engine/textLayout.js";
 export * from "./engine/recipes.js";
 export * from "./engine/perCharFill.js";

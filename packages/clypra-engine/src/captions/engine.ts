@@ -132,9 +132,13 @@ export class CaptionEngine {
     activeWordIndex: number,
     preset: CaptionPresetDefinition,
     fontLoaded: boolean,
+    timeMs?: number,
   ): string {
     const presetHash = hashCaptionPreset(preset);
-    return `caption:${clipId}:${segmentId}:${activeWordIndex}:${presetHash}:${fontLoaded ? 1 : 0}`;
+    const animationFrame = typeof timeMs === "number" && Number.isFinite(timeMs)
+      ? Math.round(timeMs / (1000 / 60))
+      : "static";
+    return `caption:${clipId}:${segmentId}:${activeWordIndex}:${presetHash}:${fontLoaded ? 1 : 0}:${animationFrame}`;
   }
 
   /**
