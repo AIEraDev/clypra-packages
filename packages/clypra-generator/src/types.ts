@@ -50,6 +50,51 @@ export interface GeneratedTemplate {
   artifact: TemplateDraftArtifact;
 }
 
+export type AnimationGenerationKind = "text-animation" | "media-animation";
+
+export interface AnimationTrackInput {
+  property: string;
+  keyframes: Array<{
+    progress?: number;
+    frame?: number;
+    value: number;
+    easing?: string | { type: string };
+    interpolation?: string;
+  }>;
+}
+
+export interface AnimationGenerationInput {
+  kind: AnimationGenerationKind;
+  id: string;
+  name: string;
+  category: "in" | "out" | "loop" | "combo";
+  description?: string;
+  tags?: string[];
+  defaultDuration?: number;
+  minDuration?: number;
+  maxDuration?: number;
+  durationFrames?: number;
+  frameRateNum?: number;
+  frameRateDen?: number;
+  tracks: AnimationTrackInput[];
+  stagger?: Record<string, unknown>;
+  procedural?: Record<string, unknown>;
+  compositionRules?: Record<string, string>;
+  supportedMediaTypes?: string[];
+  direction?: string;
+}
+
+export interface GeneratedAnimation {
+  kind: AnimationGenerationKind;
+  animation: AnimationGenerationInput;
+}
+
+export interface AnimationDuplicateCandidate {
+  id: string;
+  category: string;
+  tracks: AnimationTrackInput[];
+}
+
 export interface GeneratorValidationOptions {
   /** If supplied, font names and (when declared) weights are checked against this catalog. */
   fontCatalog?: Iterable<string | FontCatalogEntry>;

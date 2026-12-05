@@ -2,15 +2,15 @@
 import { readFile, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { createCanvas as nodeCreateCanvas } from "@napi-rs/canvas";
-import { buildEffect, buildTemplate, type EffectGenerationInput, type FontCatalogEntry, type GeneratorDiagnostic, type GeneratorValidationOptions } from "./index.js";
-import { writeEffectBundle, writeTemplateBundle } from "./delivery.js";
+import { buildAnimation, buildEffect, buildSticker, buildTemplate, validateGeneratedAnimation, validateGeneratedSticker, validateStickerBatch, type AnimationGenerationInput, type BuiltStickerBundle, type EffectGenerationInput, type FontCatalogEntry, type GeneratorDiagnostic, type GeneratorValidationOptions, type StickerSpecInput } from "./index.js";
+import { writeAnimationBundle, writeEffectBundle, writeStickerBatchBundle, writeStickerBundle, writeTemplateBundle } from "./delivery.js";
 import { renderMotionFilmstrip, renderPreviewFrames } from "./preview.js";
 import { formatDiagnostics, validateGeneratedEffect, validateGeneratedTemplate } from "./validation.js";
 
 (globalThis as typeof globalThis & { __clypraCreateCanvas?: typeof nodeCreateCanvas }).__clypraCreateCanvas = nodeCreateCanvas;
 
 type Command = "validate" | "bundle";
-type Kind = "effect" | "template";
+type Kind = "effect" | "template" | "text-animation" | "media-animation" | "sticker";
 
 interface ParsedArgs {
   command: Command;
@@ -38,8 +38,8 @@ const defaultOutput: CliOutput = {
 function usage(): string {
   return [
     "Usage:",
-    "  clypra-generator validate <input.json> --kind effect|template [--font-catalog <file>] [--allow-admin-category] [--json]",
-    "  clypra-generator bundle <input.json> --kind effect|template --out <dir> [--font-catalog <file>] [--allow-admin-category] [--frames start,mid,end] [--filmstrip] [--force] [--json]",
+    "  clypra-generator validate <input.json> --kind effect|template|text-animation|media-animation [--font-catalog <file>] [--allow-admin-category] [--json]",
+    "  clypra-generator bundle <input.json> --kind effect|template|text-animation|media-animation --out <dir> [--font-catalog <file>] [--allow-admin-category] [--frames start,mid,end] [--filmstrip] [--force] [--json]",
   ].join("\n");
 }
 
@@ -64,7 +64,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     const flag = rest[index];
     if (flag === "--kind") {
       const value = rest[++index];
-      if (value !== "effect" && value !== "template") throw usageError("--kind must be effect or template");
+      if (value !== "effect" && value !== "template" && value !== "text-animation" && value !== "media-animation" && value !== "sticker") throw usageError("--kind must be effect, template, text-animation, media-animation or sticker");
       kind = value;
     } else if (flag === "--font-catalog") {
       fontCatalogPath = rest[++index];
@@ -175,10 +175,35 @@ export async function runCli(argv: string[], output: CliOutput = defaultOutput):
         const effectInput = input as EffectGenerationInput;
         generated = buildEffect(effectInput);
         validation = validateGeneratedEffect(effectInput, generated, options);
-      } else {
+      } else if (args.kind === "template") {
         const templateInput = (input as { template?: unknown }).template ?? input;
         generated = buildTemplate(templateInput);
         validation = validateGeneratedTemplate(generated.artifact, options);
+      } else if (args.kind === "sticker") {
+        const rawStickers = Array.isArray(input)
+          ? input
+          : Array.isArray((input as { stickers?: unknown }).stickers)
+            ? (input as { stickers: unknown[] }).stickers
+            : null;
+        if (rawStickers) {
+          const items = rawStickers.map((item) => {
+            const spec = item as StickerSpecInput;
+            return { spec, bundle: buildSticker(spec) };
+          });
+          const batchReport = validateStickerBatch(items);
+          generated = { batch: true, items, batchReport };
+          validation = { ok: batchReport.ok, diagnostics: batchReport.diagnostics };
+        } else {
+          const stickerInput = ((input as { sticker?: unknown }).sticker ?? input) as StickerSpecInput;
+          generated = buildSticker(stickerInput);
+          const stickerDiags = validateGeneratedSticker(generated);
+          validation = { ok: !stickerDiags.some((d) => d.severity === "error"), diagnostics: stickerDiags };
+        }
+      } else {
+        const animationInput = ((input as { animation?: unknown }).animation ?? input) as AnimationGenerationInput;
+        if (animationInput.kind !== args.kind) animationInput.kind = args.kind;
+        generated = buildAnimation(animationInput);
+        validation = validateGeneratedAnimation(generated.animation, options);
       }
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
@@ -197,6 +222,29 @@ export async function runCli(argv: string[], output: CliOutput = defaultOutput):
 
     const outDir = resolve(args.outDir!);
     await ensureOutputDirectoryAvailable(outDir, args.force);
+    if (args.kind === "text-animation" || args.kind === "media-animation") {
+      const result = await writeAnimationBundle(outDir, generated, { diagnostics });
+      emitResult(output, args.json, { ok: true, diagnostics, bundlePath: result.reportPath });
+      return 0;
+    }
+    if (args.kind === "sticker") {
+      if ((generated as { batch?: boolean }).batch) {
+        const batchData = generated as {
+          items: Array<{ bundle: BuiltStickerBundle }>;
+          batchReport: ReturnType<typeof validateStickerBatch>;
+        };
+        const result = await writeStickerBatchBundle(
+          outDir,
+          batchData.items.map((i) => i.bundle),
+          batchData.batchReport,
+        );
+        emitResult(output, args.json, { ok: true, diagnostics, bundlePath: result.reportPath });
+        return 0;
+      }
+      const result = await writeStickerBundle(outDir, generated, { diagnostics });
+      emitResult(output, args.json, { ok: true, diagnostics, bundlePath: result.reportPath });
+      return 0;
+    }
     const preview = renderPreviewFrames(generated, frameTimes(args.kind, generated, args.frames));
     diagnostics.push(...preview.diagnostics);
     if (preview.diagnostics.some((item) => item.severity === "error") || preview.frames.length === 0) {

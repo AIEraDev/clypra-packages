@@ -5,4 +5,7 @@ export * from "./effectConfig.js";
 export * from "./preview.js";
 export * from "./fontRegistry.js";
 export * from "./editorFontCatalog.js";
+export * from "./animationValidation.js";
 export * from "./delivery.js";
+export * from "./sticker.js";
+export * from "./stickerValidation.js";

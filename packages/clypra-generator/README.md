@@ -1,6 +1,6 @@
 # @clypra-studio/generator
 
-Stage A generator core for Clypra text effects and v4 text templates.
+Stage A generator core for Clypra text effects, v4 text templates, text animations, and media animations.
 
 It canonicalizes input with the engine, validates engine structural rules plus
 the generator/API-equivalent checks, renders three preview frames, and writes
@@ -12,6 +12,27 @@ import { generateTemplate, renderPreviewFrames } from "@clypra-studio/generator"
 const generated = generateTemplate(input);
 const preview = renderPreviewFrames(generated);
 ```
+
+## CLI workflow
+
+Build the package from the monorepo root, then validate or bundle an input file:
+
+```bash
+pnpm --filter @clypra-studio/generator build
+
+node packages/clypra-generator/dist/cli.js validate ./input.json \
+  --kind effect
+
+node packages/clypra-generator/dist/cli.js bundle ./input.json \
+  --kind template \
+  --out /absolute/path/to/bundle \
+  --frames start,mid,end \
+  --filmstrip
+```
+
+The CLI accepts `effect`, `template`, `text-animation`, and `media-animation` inputs. Effect and template bundles include the canonical JSON payload, preview frames, and a report; template bundles can also include a motion filmstrip. Animation bundles contain the validated animation manifest and report rather than raster previews.
+
+The generator is intentionally publication-free. After review, use the manifest-driven workflow in [`clypra-studio/docs/catalog-workflow.md`](https://github.com/AIEraDev/clypra-studio/blob/main/docs/catalog-workflow.md) to stage and publish catalog assets. Keep generated bundles and credentials outside Git.
 
 Headless preview rendering needs a Canvas implementation such as
 `@napi-rs/canvas`.
