@@ -10,3 +10,4 @@ export * from "./delivery.js";
 export * from "./sticker.js";
 export * from "./stickerValidation.js";
 export * from "./stickerPreview.js";
+export * from "./catalogPresets.js";

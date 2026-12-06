@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "filter-manifest.v1.json",
+  "title": "FilterManifestV1",
+  "type": "object",
+  "required": ["schemaVersion", "id", "name", "category", "gradingParams"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+    "name": { "type": "string", "minLength": 1 },
+    "category": { "type": "string", "minLength": 1 },
+    "published": { "type": "boolean" },
+    "gradingParams": {
+      "type": "object",
+      "properties": {
+        "contrast": { "type": "number", "minimum": 0, "maximum": 3 },
+        "saturation": { "type": "number", "minimum": 0, "maximum": 3 },
+        "temperature": { "type": "number", "minimum": -1, "maximum": 1 },
+        "sepia": { "type": "number", "minimum": 0, "maximum": 1 },
+        "vignette": { "type": "number", "minimum": 0, "maximum": 1 }
+      },
+      "additionalProperties": false
+    }
+  }
+}

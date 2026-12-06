@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "transition-manifest.v1.json",
+  "title": "TransitionManifestV1",
+  "type": "object",
+  "required": ["schemaVersion", "id", "name", "category", "renderer", "duration"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+    "name": { "type": "string", "minLength": 1 },
+    "category": { "type": "string", "minLength": 1 },
+    "published": { "type": "boolean" },
+    "renderer": {
+      "type": "string",
+      "enum": [
+        "cross-dissolve", "wipe-left", "wipe-right", "wipe-up", "wipe-down",
+        "wipe-diagonal", "iris-wipe", "zoom-blur", "slide-push", "glitch",
+        "light-leak", "whip-pan"
+      ]
+    },
+    "duration": { "type": "number", "minimum": 0.1, "maximum": 5.0 },
+    "easing": { "type": "string" },
+    "params": { "type": "object" }
+  }
+}

@@ -188,3 +188,114 @@ export async function renderStickerContactSheet(
     await browser.close();
   }
 }
+
+export interface LayerContributionResult {
+  diagnostics: GeneratorDiagnostic[];
+  deadLayers: Array<{ id: string; layerIndex: number; layerName: string }>;
+}
+
+/**
+ * Render each sticker with each layer removed in turn; fail if removing a layer
+ * changes no pixels beyond a small channel tolerance.
+ */
+export async function checkStickerLayerContribution(
+  bundles: BuiltStickerBundle[],
+  tolerance = 2,
+): Promise<LayerContributionResult> {
+  const diagnostics: GeneratorDiagnostic[] = [];
+  const deadLayers: Array<{ id: string; layerIndex: number; layerName: string }> = [];
+  const pw = await tryLoadPlaywright();
+  const lottiePath = tryResolveLottieScript();
+  if (!pw || !lottiePath) {
+    diagnostics.push({
+      severity: "warning",
+      code: "STICKER_PREVIEW_UNAVAILABLE",
+      message: "Headless Chromium (playwright) or lottie-web not available; layer contribution check skipped",
+      path: "preview",
+    });
+    return { diagnostics, deadLayers };
+  }
+
+  const browser = await pw.chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 256, height: 256 } });
+    await page.setContent("<!doctype html><html><body></body></html>");
+    await page.addScriptTag({ path: lottiePath });
+
+    for (const b of bundles) {
+      const dead = await page.evaluate(
+        ({ animData, tol }: { animData: any; tol: number }) => {
+          const lottie = (window as any).lottie;
+          function render(d: any, frame = 0) {
+            document.body.innerHTML = "";
+            const c = document.createElement("canvas");
+            c.width = 256;
+            c.height = 256;
+            document.body.appendChild(c);
+            const ctx = c.getContext("2d")!;
+            const anim = lottie.loadAnimation({
+              renderer: "canvas",
+              rendererSettings: { context: ctx, clearCanvas: true },
+              loop: false,
+              autoplay: false,
+              animationData: d,
+            });
+            anim.goToAndStop(frame, true);
+            const px = ctx.getImageData(0, 0, 256, 256).data;
+            anim.destroy();
+            return px;
+          }
+          const fullFrames = [0, 0.25, 0.5, 0.75, 1].map((t) => {
+            const ip = Number(animData.ip ?? 0);
+            const op = Number(animData.op ?? 60);
+            const f = Math.min(Math.max(ip, Math.round(ip + t * Math.max(0, op - ip - 1))), Math.max(ip, op - 1));
+            return f;
+          });
+          const uniqueFrames = [...new Set(fullFrames)];
+          const fullByFrame = uniqueFrames.map((f) => render(structuredClone(animData), f));
+          const found: Array<{ layerIndex: number; layerName: string }> = [];
+          const layers = animData.layers || [];
+          for (let i = 0; i < layers.length; i++) {
+            const without = structuredClone(animData);
+            without.layers.splice(i, 1);
+            let anyDiff = false;
+            for (let fi = 0; fi < uniqueFrames.length; fi++) {
+              const px = render(without, uniqueFrames[fi]);
+              const full = fullByFrame[fi];
+              for (let j = 0; j < full.length; j += 4) {
+                if (
+                  Math.abs(full[j] - px[j]) > tol ||
+                  Math.abs(full[j + 1] - px[j + 1]) > tol ||
+                  Math.abs(full[j + 2] - px[j + 2]) > tol ||
+                  Math.abs(full[j + 3] - px[j + 3]) > tol
+                ) {
+                  anyDiff = true;
+                  break;
+                }
+              }
+              if (anyDiff) break;
+            }
+            if (!anyDiff) {
+              found.push({ layerIndex: i, layerName: layers[i]?.nm || "unnamed" });
+            }
+          }
+          return found;
+        },
+        { animData: b.lottie, tol: tolerance },
+      );
+
+      for (const d of dead) {
+        deadLayers.push({ id: b.manifest.id, ...d });
+        diagnostics.push({
+          severity: "error",
+          code: "STICKER_DEAD_LAYER",
+          message: `Sticker "${b.manifest.id}" layer[${d.layerIndex}] ("${d.layerName}") contributes 0 pixels at frame 0`,
+          path: `preview.${b.manifest.id}.layers[${d.layerIndex}]`,
+        });
+      }
+    }
+    return { diagnostics, deadLayers };
+  } finally {
+    await browser.close();
+  }
+}

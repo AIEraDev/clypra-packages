@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "video-effect-manifest.v1.json",
+  "title": "VideoEffectManifestV1",
+  "type": "object",
+  "required": ["schemaVersion", "id", "name", "category", "renderer", "params"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+    "name": { "type": "string", "minLength": 1 },
+    "category": { "type": "string", "minLength": 1 },
+    "published": { "type": "boolean" },
+    "renderer": {
+      "type": "string",
+      "enum": ["vignette", "film_grain", "chromatic_aberration", "rgb_split"]
+    },
+    "params": { "type": "object" }
+  }
+}
