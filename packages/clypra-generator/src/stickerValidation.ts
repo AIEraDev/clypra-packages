@@ -120,6 +120,49 @@ function checkLoopSeam(
   }
 }
 
+function checkSafeMargin(
+  ks: unknown,
+  width: number,
+  height: number,
+  layerName: string,
+  diagnostics: GeneratorDiagnostic[],
+): void {
+  if (!ks || typeof ks !== "object") return;
+  const p = (ks as { p?: { a?: number; k?: unknown } }).p;
+  if (!p) return;
+  const marginX = width * 0.04;
+  const marginY = height * 0.04;
+  const points: Array<[number, number]> = [];
+  if (p.a === 0 && Array.isArray(p.k) && p.k.length >= 2) {
+    points.push([Number(p.k[0]), Number(p.k[1])]);
+  } else if (p.a === 1 && Array.isArray(p.k)) {
+    for (const kf of p.k) {
+      const s = (kf as { s?: unknown })?.s;
+      if (Array.isArray(s) && s.length >= 2) {
+        points.push([Number(s[0]), Number(s[1])]);
+      }
+    }
+  }
+  for (const [x, y] of points) {
+    if (
+      !Number.isFinite(x) ||
+      !Number.isFinite(y) ||
+      x < marginX ||
+      x > width - marginX ||
+      y < marginY ||
+      y > height - marginY
+    ) {
+      diagnostics.push({
+        severity: "warning",
+        code: "STICKER_SAFE_MARGIN",
+        message: `Layer "${layerName}" position (${x}, ${y}) falls outside 4% safe margin on ${width}x${height} canvas`,
+        path: `lottie.layers.${layerName}.ks.p`,
+      });
+      break;
+    }
+  }
+}
+
 /**
  * Validate a built sticker bundle against clypra-api schema v1, content
  * security rules (300 KiB cap, no expressions, no remote URLs), Probe 0a
@@ -259,6 +302,7 @@ export function validateGeneratedSticker(
       );
     }
     scanShapesAllowlist(layer.shapes, `lottie.layers[${i}].shapes`, diagnostics);
+    checkSafeMargin(layer.ks, width, height, String(layer.nm ?? i), diagnostics);
     if (manifest.animation.loop) {
       checkLoopSeam(layer.ks, String(layer.nm ?? i), diagnostics);
     }

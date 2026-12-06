@@ -176,10 +176,14 @@ export async function writeAnimationBundle(rootDir: string, generated: Generated
   return { files: [jsonPath, reportPath], reportPath };
 }
 
+export interface StickerBundleWriteOptions extends BundleWriteOptions {
+  contactSheetPng?: Uint8Array;
+}
+
 export async function writeStickerBundle(
   rootDir: string,
   built: BuiltStickerBundle,
-  options: BundleWriteOptions = {},
+  options: StickerBundleWriteOptions = {},
 ): Promise<BundleWriteResult> {
   await mkdir(rootDir, { recursive: true });
   const manifestPath = join(rootDir, `${built.manifest.id}.json`);
@@ -193,6 +197,13 @@ export async function writeStickerBundle(
   await writeFile(manifestPath, json(built.manifest));
   await writeFile(primaryPath, built.lottieBytes);
   await writeFile(thumbPath, built.thumbnailBytes);
+  const files = [manifestPath, primaryPath, thumbPath];
+  if (options.contactSheetPng) {
+    const contactSheetPath = join(rootDir, "preview", "contact-sheet.png");
+    await mkdir(dirname(contactSheetPath), { recursive: true });
+    await writeFile(contactSheetPath, options.contactSheetPng);
+    files.push(contactSheetPath);
+  }
   await writeFile(
     reportPath,
     [
@@ -204,6 +215,7 @@ export async function writeStickerBundle(
       `- Duration: ${built.manifest.animation.durationMs}ms @ ${built.manifest.animation.fps}fps (${built.manifest.animation.lottie.layerCount} layers)`,
       `- Primary: ${built.manifest.files.primary.r2Key} (${built.manifest.files.primary.bytes} bytes)`,
       `- Thumbnail: ${built.manifest.files.thumbnail.r2Key} (${built.manifest.files.thumbnail.bytes} bytes)`,
+      `- Contact sheet: ${options.contactSheetPng ? "preview/contact-sheet.png" : "skipped"}`,
       `- License: ${built.manifest.license.spdx} (${built.manifest.license.author})`,
       "",
       options.diagnostics?.length
@@ -213,8 +225,9 @@ export async function writeStickerBundle(
     ].join("\n"),
   );
 
+  files.push(reportPath);
   return {
-    files: [manifestPath, primaryPath, thumbPath, reportPath],
+    files,
     reportPath,
   };
 }
@@ -223,6 +236,7 @@ export async function writeStickerBatchBundle(
   rootDir: string,
   bundles: BuiltStickerBundle[],
   report: StickerBatchReport,
+  options: { contactSheetPng?: Uint8Array } = {},
 ): Promise<BundleWriteResult> {
   await mkdir(rootDir, { recursive: true });
   const files: string[] = [];
@@ -230,6 +244,12 @@ export async function writeStickerBatchBundle(
     const itemDir = join(rootDir, built.manifest.id);
     const written = await writeStickerBundle(itemDir, built);
     files.push(...written.files);
+  }
+  if (options.contactSheetPng) {
+    const contactSheetPath = join(rootDir, "preview", "contact-sheet.png");
+    await mkdir(dirname(contactSheetPath), { recursive: true });
+    await writeFile(contactSheetPath, options.contactSheetPng);
+    files.push(contactSheetPath);
   }
   const setReportJsonPath = join(rootDir, "set-report.json");
   const setReportMdPath = join(rootDir, "set-report.md");

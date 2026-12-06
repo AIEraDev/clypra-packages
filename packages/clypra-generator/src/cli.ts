@@ -2,7 +2,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { createCanvas as nodeCreateCanvas } from "@napi-rs/canvas";
-import { buildAnimation, buildEffect, buildSticker, buildTemplate, validateGeneratedAnimation, validateGeneratedSticker, validateStickerBatch, type AnimationGenerationInput, type BuiltStickerBundle, type EffectGenerationInput, type FontCatalogEntry, type GeneratorDiagnostic, type GeneratorValidationOptions, type StickerSpecInput } from "./index.js";
+import { buildAnimation, buildEffect, buildSticker, buildTemplate, renderStickerContactSheet, validateGeneratedAnimation, validateGeneratedSticker, validateStickerBatch, type AnimationGenerationInput, type BuiltStickerBundle, type EffectGenerationInput, type FontCatalogEntry, type GeneratorDiagnostic, type GeneratorValidationOptions, type StickerSpecInput } from "./index.js";
 import { writeAnimationBundle, writeEffectBundle, writeStickerBatchBundle, writeStickerBundle, writeTemplateBundle } from "./delivery.js";
 import { renderMotionFilmstrip, renderPreviewFrames } from "./preview.js";
 import { formatDiagnostics, validateGeneratedEffect, validateGeneratedTemplate } from "./validation.js";
@@ -233,15 +233,32 @@ export async function runCli(argv: string[], output: CliOutput = defaultOutput):
           items: Array<{ bundle: BuiltStickerBundle }>;
           batchReport: ReturnType<typeof validateStickerBatch>;
         };
+        const bundles = batchData.items.map((i) => i.bundle);
+        const contactSheet = await renderStickerContactSheet(bundles);
+        diagnostics.push(...contactSheet.diagnostics);
+        if (contactSheet.diagnostics.some((d) => d.severity === "error")) {
+          emitResult(output, args.json, { ok: false, diagnostics });
+          return 3;
+        }
         const result = await writeStickerBatchBundle(
           outDir,
-          batchData.items.map((i) => i.bundle),
+          bundles,
           batchData.batchReport,
+          { contactSheetPng: contactSheet.png },
         );
         emitResult(output, args.json, { ok: true, diagnostics, bundlePath: result.reportPath });
         return 0;
       }
-      const result = await writeStickerBundle(outDir, generated, { diagnostics });
+      const contactSheet = await renderStickerContactSheet([generated]);
+      diagnostics.push(...contactSheet.diagnostics);
+      if (contactSheet.diagnostics.some((d) => d.severity === "error")) {
+        emitResult(output, args.json, { ok: false, diagnostics });
+        return 3;
+      }
+      const result = await writeStickerBundle(outDir, generated, {
+        diagnostics,
+        contactSheetPng: contactSheet.png,
+      });
       emitResult(output, args.json, { ok: true, diagnostics, bundlePath: result.reportPath });
       return 0;
     }

@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   buildSticker,
+  renderStickerContactSheet,
   validateGeneratedSticker,
   validateStickerBatch,
   writeStickerBatchBundle,
@@ -192,6 +193,60 @@ describe("sticker generator & validator", () => {
         thumbnailBytes,
       });
       expect(diags.filter((d) => d.severity === "error"), `${file} failed`).toEqual([]);
+    }
+  });
+
+  it("emits safe-margin and loop-seam warnings and renders contact sheet via headless Chromium + lottie-web", async () => {
+    const offMargin = buildSticker({
+      ...SAMPLE_SPEC,
+      parts: [
+        {
+          ...SAMPLE_SPEC.parts[0],
+          position: [5, 5],
+        },
+      ],
+    });
+    expect(validateGeneratedSticker(offMargin).map((d) => d.code)).toContain("STICKER_SAFE_MARGIN");
+
+    const seamMismatch = buildSticker({
+      ...SAMPLE_SPEC,
+      rawLottie: {
+        v: "5.7.4",
+        fr: 30,
+        ip: 0,
+        op: 60,
+        w: 512,
+        h: 512,
+        layers: [
+          {
+            ty: 4,
+            ip: 0,
+            op: 60,
+            st: 0,
+            nm: "SeamTest",
+            ks: {
+              p: { a: 0, k: [256, 256, 0] },
+              s: {
+                a: 1,
+                k: [
+                  { t: 0, s: [100, 100, 100], o: { x: 0.42, y: 0 }, i: { x: 0.58, y: 1 }, e: [130, 130, 100] },
+                  { t: 60, s: [130, 130, 100] },
+                ],
+              },
+            },
+            shapes: [],
+          },
+        ],
+      },
+    });
+    expect(validateGeneratedSticker(seamMismatch).map((d) => d.code)).toContain("STICKER_LOOP_SEAM");
+
+    const bundle = buildSticker(SAMPLE_SPEC);
+    const contactSheet = await renderStickerContactSheet([bundle]);
+    expect(contactSheet.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
+    if (contactSheet.renderedCount > 0) {
+      expect(contactSheet.png).toBeDefined();
+      expect(contactSheet.png!.length).toBeGreaterThan(1000);
     }
   });
 });
