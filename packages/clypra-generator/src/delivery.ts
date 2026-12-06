@@ -1,7 +1,9 @@
 import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import type { BuiltStickerBundle } from "./sticker.js";
+import type { StickerBatchReport } from "./stickerValidation.js";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
-import type { BundleWriteOptions, BundleWriteResult, GeneratedEffect, GeneratedTemplate, PreviewResult } from "./types.js";
+import type { BundleWriteOptions, BundleWriteResult, GeneratedAnimation, GeneratedEffect, GeneratedTemplate, PreviewResult } from "./types.js";
 import { formatDiagnostics } from "./validation.js";
 
 function json(value: unknown): string {
@@ -153,4 +155,131 @@ export async function writeTemplateBundle(rootDir: string, generated: GeneratedT
   const reportPath = join(rootDir, "report.md");
   await writeFile(reportPath, reportText("Template", id, preview, options));
   return { files: [jsonPath, pngPath, ...previewFiles, ...filmstripFiles, reportPath], reportPath };
+}
+
+export async function writeAnimationBundle(rootDir: string, generated: GeneratedAnimation, options: BundleWriteOptions = {}): Promise<BundleWriteResult> {
+  const id = generated.animation.id;
+  await mkdir(rootDir, { recursive: true });
+  const jsonPath = join(rootDir, "animation.json");
+  const reportPath = join(rootDir, "report.md");
+  await writeFile(jsonPath, json({ kind: generated.kind, animation: generated.animation }));
+  await writeFile(reportPath, [
+    "# Clypra animation generator report",
+    "",
+    `## ${generated.kind}: ${id}`,
+    "",
+    "Preview: not rendered by the generic manifest writer; use the target renderer before upload.",
+    "",
+    options.diagnostics?.length ? formatDiagnostics(options.diagnostics) : "PASS: animation manifest validated",
+    "",
+  ].join("\n"));
+  return { files: [jsonPath, reportPath], reportPath };
+}
+
+export interface StickerBundleWriteOptions extends BundleWriteOptions {
+  contactSheetPng?: Uint8Array;
+}
+
+export async function writeStickerBundle(
+  rootDir: string,
+  built: BuiltStickerBundle,
+  options: StickerBundleWriteOptions = {},
+): Promise<BundleWriteResult> {
+  await mkdir(rootDir, { recursive: true });
+  const manifestPath = join(rootDir, `${built.manifest.id}.json`);
+  const primaryPath = join(rootDir, "assets", built.manifest.files.primary.r2Key);
+  const thumbPath = join(rootDir, "assets", built.manifest.files.thumbnail.r2Key);
+  const reportPath = join(rootDir, "report.md");
+
+  await mkdir(dirname(primaryPath), { recursive: true });
+  await mkdir(dirname(thumbPath), { recursive: true });
+
+  await writeFile(manifestPath, json(built.manifest));
+  await writeFile(primaryPath, built.lottieBytes);
+  await writeFile(thumbPath, built.thumbnailBytes);
+  const files = [manifestPath, primaryPath, thumbPath];
+  if (options.contactSheetPng) {
+    const contactSheetPath = join(rootDir, "preview", "contact-sheet.png");
+    await mkdir(dirname(contactSheetPath), { recursive: true });
+    await writeFile(contactSheetPath, options.contactSheetPng);
+    files.push(contactSheetPath);
+  }
+  await writeFile(
+    reportPath,
+    [
+      "# Clypra sticker generator report",
+      "",
+      `## sticker: ${built.manifest.id}`,
+      "",
+      `- Dimensions: ${built.manifest.dimensions.width}x${built.manifest.dimensions.height}`,
+      `- Duration: ${built.manifest.animation.durationMs}ms @ ${built.manifest.animation.fps}fps (${built.manifest.animation.lottie.layerCount} layers)`,
+      `- Primary: ${built.manifest.files.primary.r2Key} (${built.manifest.files.primary.bytes} bytes)`,
+      `- Thumbnail: ${built.manifest.files.thumbnail.r2Key} (${built.manifest.files.thumbnail.bytes} bytes)`,
+      `- Contact sheet: ${options.contactSheetPng ? "preview/contact-sheet.png" : "skipped"}`,
+      `- License: ${built.manifest.license.spdx} (${built.manifest.license.author})`,
+      "",
+      options.diagnostics?.length
+        ? formatDiagnostics(options.diagnostics)
+        : "PASS: sticker manifest and Lottie validated",
+      "",
+    ].join("\n"),
+  );
+
+  files.push(reportPath);
+  return {
+    files,
+    reportPath,
+  };
+}
+
+export async function writeStickerBatchBundle(
+  rootDir: string,
+  bundles: BuiltStickerBundle[],
+  report: StickerBatchReport,
+  options: { contactSheetPng?: Uint8Array } = {},
+): Promise<BundleWriteResult> {
+  await mkdir(rootDir, { recursive: true });
+  const files: string[] = [];
+  for (const built of bundles) {
+    const itemDir = join(rootDir, built.manifest.id);
+    const written = await writeStickerBundle(itemDir, built);
+    files.push(...written.files);
+  }
+  if (options.contactSheetPng) {
+    const contactSheetPath = join(rootDir, "preview", "contact-sheet.png");
+    await mkdir(dirname(contactSheetPath), { recursive: true });
+    await writeFile(contactSheetPath, options.contactSheetPng);
+    files.push(contactSheetPath);
+  }
+  const setReportJsonPath = join(rootDir, "set-report.json");
+  const setReportMdPath = join(rootDir, "set-report.md");
+  await writeFile(setReportJsonPath, json(report));
+  await writeFile(
+    setReportMdPath,
+    [
+      "# Clypra sticker batch set report",
+      "",
+      `- Total: ${report.count}`,
+      `- Unique IDs: ${report.uniqueIds}`,
+      `- Unique primary hashes: ${report.uniqueHashes}`,
+      `- Near duplicates: ${report.nearDuplicates.length}`,
+      `- Status: ${report.ok ? "PASS" : "FAIL"}`,
+      "",
+      ...(report.nearDuplicates.length
+        ? [
+            "## Near-duplicate warnings",
+            ...report.nearDuplicates.map(
+              (d) => `- \`${d.a}\` and \`${d.b}\` share \`${d.fingerprint}\``,
+            ),
+            "",
+          ]
+        : []),
+      report.diagnostics.length
+        ? formatDiagnostics(report.diagnostics)
+        : "PASS: all stickers in batch passed validation",
+      "",
+    ].join("\n"),
+  );
+  files.push(setReportJsonPath, setReportMdPath);
+  return { files, reportPath: setReportMdPath };
 }
