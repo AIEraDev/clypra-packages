@@ -205,6 +205,7 @@ export interface TemplateCustomization {
   layerFontWeights?: Record<string, string | number>;
   layerFontFamilies?: Record<string, string>;
   layerTexts?: Record<string, string>;
+  layerFitPolicies?: Record<string, "wrap" | "shrink" | "expand-panel" | "clip">;
 }
 
 export interface ResolveTemplateControlValuesOptions {
@@ -261,6 +262,12 @@ export interface TemplateTextNode {
   fontId?: string;
   maxWidth?: number;
   parentId?: string;
+  /** Whether the editor exposes user controls for this node (defaults to true for legacy snapshots). */
+  editable?: boolean;
+  /** Fine-grained editable properties when `editable` is true. */
+  editableProperties?: Array<"text" | "fontFamily" | "textColor">;
+  /** Canonical text fit policy inside node bounds (supersedes `style.overflow`). */
+  fitPolicy?: "wrap" | "shrink" | "expand-panel" | "clip";
 }
 
 export interface TemplateShapeNodeStyle {
