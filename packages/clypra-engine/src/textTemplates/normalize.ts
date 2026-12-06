@@ -379,13 +379,25 @@ function legacyLayerToNode(layer: any, index: number): TemplateNode {
       ? resolveStringProperty(text?.fontId ?? layer?.fontId, "")
       : undefined,
     maxWidth: resolveNumericProperty(text?.maxWidth ?? layer?.maxWidth, 0) || undefined,
+    editable:
+      typeof layer?.editable === "boolean"
+        ? layer.editable
+        : typeof text?.editable === "boolean"
+          ? text.editable
+          : undefined,
+    editableProperties: Array.isArray(layer?.editableProperties)
+      ? clone(layer.editableProperties)
+      : Array.isArray(text?.editableProperties)
+        ? clone(text.editableProperties)
+        : undefined,
+    fitPolicy: layer?.fitPolicy ?? text?.fitPolicy ?? text?.overflow ?? text?.style?.overflow ?? undefined,
   } as TemplateNode;
 }
 
 function inferControls(nodes: TemplateNode[]): TemplateControl[] {
   const controls: TemplateControl[] = [];
   for (const node of nodes) {
-    if (node.type === "text") {
+    if (node.type === "text" && node.editable !== false) {
       controls.push({
         id: `text-${node.id}`,
         label: node.name || "Text",
@@ -628,6 +640,12 @@ export function resolveTemplateControlValues(
   );
 
   const values: Record<string, unknown> = { ...(existingValues || {}) };
+
+  if (customization?.layerFitPolicies) {
+    for (const [nodeId, fit] of Object.entries(customization.layerFitPolicies)) {
+      if (fit) values[`fit-${nodeId}`] = fit;
+    }
+  }
 
   for (const control of artifact.controls || []) {
     if (control.type !== "text" && control.type !== "color" && control.type !== "font") continue;
