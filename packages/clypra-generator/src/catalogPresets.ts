@@ -1,4 +1,17 @@
+import { createRequire } from "node:module";
 import type { GeneratorDiagnostic, ValidationResult } from "./types.js";
+
+const require = createRequire(import.meta.url);
+export type ParamBoundSpec =
+  | { type: "number"; min: number; max: number }
+  | { type: "string"; pattern: string };
+
+const videoEffectManifestSchema = require("../schemas/video-effect-manifest.v1.json") as {
+  properties: { renderer: { enum: string[] } };
+  "x-rendererParamBounds": Record<string, Record<string, ParamBoundSpec>>;
+};
+
+export const VIDEO_EFFECT_PARAM_BOUNDS = videoEffectManifestSchema["x-rendererParamBounds"];
 
 export const NATIVE_TRANSITION_RENDERERS = new Set<string>([
   "cross-dissolve",
@@ -15,12 +28,9 @@ export const NATIVE_TRANSITION_RENDERERS = new Set<string>([
   "whip-pan",
 ]);
 
-export const NATIVE_VIDEO_EFFECT_RENDERERS = new Set<string>([
-  "vignette",
-  "film_grain",
-  "chromatic_aberration",
-  "rgb_split",
-]);
+export const NATIVE_VIDEO_EFFECT_RENDERERS = new Set<string>(
+  videoEffectManifestSchema.properties.renderer.enum,
+);
 
 export const FILTER_GRADING_RANGES: Record<string, [number, number]> = {
   contrast: [0, 3],
@@ -174,6 +184,39 @@ export function validateVideoEffectPreset(
       message: `Renderer '${input.renderer}' is not in NATIVE_VIDEO_EFFECT_RENDERERS`,
       path: "renderer",
     });
+  } else {
+    const bounds = VIDEO_EFFECT_PARAM_BOUNDS[input.renderer] ?? {};
+    for (const [key, val] of Object.entries(input.params ?? {})) {
+      const spec = bounds[key];
+      if (!spec) {
+        diagnostics.push({
+          severity: "error",
+          code: "UNKNOWN_EFFECT_PARAM",
+          message: `Unsupported parameter '${key}' for renderer '${input.renderer}'`,
+          path: `params.${key}`,
+        });
+        continue;
+      }
+      if (spec.type === "number") {
+        if (typeof val !== "number" || !Number.isFinite(val) || val < spec.min || val > spec.max) {
+          diagnostics.push({
+            severity: "error",
+            code: "EFFECT_PARAM_OUT_OF_RANGE",
+            message: `${key} must be a finite number between ${spec.min} and ${spec.max}`,
+            path: `params.${key}`,
+          });
+        }
+      } else if (spec.type === "string") {
+        if (typeof val !== "string" || !new RegExp(spec.pattern).test(val)) {
+          diagnostics.push({
+            severity: "error",
+            code: "EFFECT_PARAM_INVALID_FORMAT",
+            message: `${key} must match ${spec.pattern}`,
+            path: `params.${key}`,
+          });
+        }
+      }
+    }
   }
 
   return {
