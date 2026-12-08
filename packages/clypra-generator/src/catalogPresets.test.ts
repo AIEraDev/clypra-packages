@@ -71,5 +71,16 @@ describe("catalogPresets validation", () => {
     });
     expect(bad.ok).toBe(false);
     expect(bad.diagnostics[0].code).toBe("UNSUPPORTED_EFFECT_RENDERER");
+
+    const outOfRange = validateVideoEffectPreset({
+      schemaVersion: 1,
+      id: "bad-glitch",
+      name: "Bad Glitch",
+      category: "distortion",
+      renderer: "glitch",
+      params: { glitchIntensity: 1e9 },
+    });
+    expect(outOfRange.ok).toBe(false);
+    expect(outOfRange.diagnostics[0].code).toBe("EFFECT_PARAM_OUT_OF_RANGE");
   });
 });
